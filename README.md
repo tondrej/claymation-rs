@@ -46,7 +46,9 @@ A scene that calls `Live::play` is a game. It is called for every picture the sc
 fingers from `s.input`. `examples/pad_hop/` is a whole one, the original's Pad Hop: a frog crosses an endless pond on
 drifting lily pads.
 
-<img src="gallery/pad-hop.webp" width="480" alt="A clay frog hopping across a pond on drifting lily pads">
+**[Play Pad Hop in your browser](https://pad-hop.pages.dev/)**
+
+[<img src="gallery/pad-hop.webp" width="480" alt="A clay frog hopping across a pond on drifting lily pads">](https://pad-hop.pages.dev/)
 
 ```
 cargo run --release --example pad_hop -- --play      in a window
