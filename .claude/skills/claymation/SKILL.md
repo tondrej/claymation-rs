@@ -66,7 +66,7 @@ In a loop, `update` must depend on `t` alone, and `t = seconds` must give the sa
 | `balloon_hill.rs` | landscape, house, smoke, stripes, clouds |
 | `breakfast.rs` | food, painted table, steam |
 | `clay_letters.rs` | words, a logo, a cut-out |
-| `examples/berry_fox.rs` | a whole game: running, jumping, falling things, score, lives |
+| `examples/pad_hop/` | a whole game: score, an endless world, fog, a travelling camera, sound, a kept best score, swipes, pause, rules apart from the drawing |
 | `examples/turtle_party.rs` | a whole example file: a face, a waving arm, a cake, a garden |
 
 (Those start with `use crate::prelude::*;`. Yours needs `use claymation::prelude::*;` and a `main`.)

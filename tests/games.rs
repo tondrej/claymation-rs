@@ -112,3 +112,42 @@ fn digits_show_a_number_centred_and_stop_at_nines() {
     d.show(&mut s, 5000);
     assert_eq!(shown(&s), 3);
 }
+#[test]
+fn removed_things_make_room_for_new_ones() {
+    let mut s = Scene::empty();
+    let keep = s.group(ROOT);
+    let row = s.group(ROOT);
+    let on_it = s.group(row);
+    s.copy(on_it, on_it);
+    let n = s.nodes.len();
+    s.remove(row);
+    s.remove(row); // gone already: nothing happens
+    assert_eq!(s[ROOT].children, [keep]);
+    let new: Vec<Id> = (0..3).map(|_| s.group(keep)).collect();
+    assert_eq!((s.nodes.len(), s.walk(ROOT).len()), (n, n), "their places are used again");
+    assert!(new.iter().all(|id| s[*id].children.is_empty() && s[*id].parent == Some(keep)));
+    s.remove(ROOT);
+    assert_eq!(s.walk(ROOT).len(), n, "the top of the tree stays");
+}
+#[test]
+fn sounds_are_as_long_and_as_loud_as_asked() {
+    let peak = |s: &Sound| s.samples().iter().fold(0.0f32, |a, v| a.max(v.abs()));
+    let tone = Sound::tone(400.0, 200.0, 0.1, 0.2);
+    assert!((tone.seconds() - 0.1).abs() < 1e-3 && peak(&tone) > 0.15 && peak(&tone) <= 0.2);
+    let end = &tone.samples()[tone.samples().len() - 50..];
+    assert!(end.iter().all(|v| v.abs() < 0.002), "it dies away, or it would click");
+    for s in [Sound::hiss(1400.0, 350.0, 0.3, 0.2), Sound::rumble(600.0, 200.0, 0.1, 0.2)] {
+        assert!(peak(&s) > 0.01 && peak(&s) <= 0.25, "{}", peak(&s));
+    }
+    let two = tone.clone().and(0.5, tone);
+    assert!((two.seconds() - 0.6).abs() < 1e-3 && two.samples()[12_000] == 0.0);
+}
+#[test]
+fn looking_away_is_told_once() {
+    let (mut s, _) = stage();
+    assert!(!s.scene.input.live, "nobody plays while it is filmed");
+    s.scene.input.let_go();
+    assert!(s.scene.input.away);
+    s.step(DT);
+    assert!(!s.scene.input.away);
+}

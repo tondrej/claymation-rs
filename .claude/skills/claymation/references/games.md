@@ -1,6 +1,6 @@
 # Games: clay that answers
 
-Start from `examples/berry_fox.rs`. A game is a scene whose `Live` has a `play` closure. It runs in a window and in the browser from the same file.
+Learn from `examples/pad_hop/`. A game is a scene whose `Live` has a `play` closure. It runs in a window and in the browser from the same file. Pad Hop keeps its rules in a file of their own (`rules.rs`), which `tests/pad_hop.rs` plays without drawing. It moves everything 12 times a second, as a film would, which suits a game of single hops. Where the player steers all the time (running, aiming, catching), move things on every call, as below.
 
 ```rust
 let (mut x, mut points) = (0.0f64, 0u32); // the state of the game lives in the closure
@@ -25,6 +25,8 @@ Live::default()
 | `pointer`, `moved`, `down`, `clicked`, `wheel` | the mouse or the first finger; `pointer` runs -1 to 1, y up |
 | `fingers` | every finger: `(id, place)` |
 | `time` | seconds since opening; a seed for `hash3` so no two games are alike |
+| `away` | the player went to another window or tab since the last call: pause |
+| `live` | somebody can play; false for `--still`, `--mp4` and tests. Let the game play itself then, and it can be filmed |
 
 `s.pointer_on(y)` is where the pointer touches the ground at height y, `s.pointer_at(z)` where it touches an upright plane (side view), and `s.pick(&ids)` is the thing under it. `pick` measures every vertex: call it on a click, not for every picture.
 
@@ -38,6 +40,24 @@ Esc closes the window; every other key belongs to the game. Make a game playable
 - Signs ("PLAY") are `s.text` groups shown and hidden.
 - Hit tests are distances between centres. Be generous with good things and strict with bad ones.
 - A game that ends must ignore the press that ended it for about half a second.
+
+## Sound and memory
+
+```rust
+let plop = Sound::tone(360.0, 140.0, 0.13, 0.18);               // hertz from, to, seconds, volume
+let splash = Sound::hiss(1400.0, 350.0, 0.32, 0.22).and(0.0, Sound::tone(280.0, 80.0, 0.25, 0.12)); // both at once
+s.play(&plop);                                                  // from `play`; make the sounds in `build`
+keep::save("my-game-best", "12"); keep::load("my-game-best");   // Option<String>; stays between visits
+```
+
+`rumble` is a duller `hiss`, for thuds. Browsers play nothing before the first key or tap. Offer a key that mutes (M). A window on Linux is silent.
+
+## Worlds that go on
+
+- Make what comes into view and `s.remove(group)` what is left behind. Keep no `Id` of what was removed. Copies of sculpted things are cheap, and so is a short `strip`; its `start` lets strips laid end to end join with no seam.
+- `s.fog = Some(Fog { color, near, far })` hides the edge where things appear, and fills the background. Hide `s.backdrop`.
+- Move the light with the camera: `s.lights.at = dvec3(0.0, 0.0, camera_z);`, or the shadows end where the world began.
+- Signs can hang in front of the lens: a group with the camera's place and turn, its meshes with `casts` and `receives` off. Keep them out of the blurred top of the picture.
 
 ## Browser
 

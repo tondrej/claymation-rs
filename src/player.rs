@@ -37,6 +37,9 @@ struct View {
     stage: Stage,
     playing: bool,
     last: Instant,
+    /// How many pictures the page has shown, up to the few that matter.
+    #[cfg(target_arch = "wasm32")]
+    shown: u32,
     /// When to draw again if the screen would not take the last picture.
     again: Option<Instant>,
     pointer: DVec2,
@@ -94,6 +97,8 @@ mod page {
         if let Some(n) = find("note") {
             let _ = n.set_attribute("hidden", ""); // still there to say what went wrong later
         }
+    }
+    pub fn focus() {
         if let Some(c) = canvas() {
             let _ = c.focus(); // so that keys work before the first click
         }
@@ -149,7 +154,7 @@ impl Player {
         match opened {
             Ok(v) => {
                 #[cfg(target_arch = "wasm32")]
-                page::ready();
+                page::focus();
                 #[cfg(not(target_arch = "wasm32"))]
                 println!("{}", if v.stage.is_game() { "Esc closes" } else { KEYS });
                 v.window.request_redraw();
@@ -187,8 +192,9 @@ impl View {
         };
         surface.configure(&gpu.device, &config);
         let mut stage = Stage::new(&film, meta, width as f64 / height as f64)?;
+        stage.scene.input.live = true;
         stage.pose(0.0);
-        Ok(View { window, surface, config, gpu, stage, playing: true, last: Instant::now(), again: None, pointer: DVec2::ZERO, dragging: false, orbit: DVec3::ZERO })
+        Ok(View { window, surface, config, gpu, stage, playing: true, last: Instant::now(), #[cfg(target_arch = "wasm32")] shown: 0, again: None, pointer: DVec2::ZERO, dragging: false, orbit: DVec3::ZERO })
     }
     /// A place in the window as the game sees it.
     fn place(&self, p: PhysicalPosition<f64>) -> DVec2 {
@@ -247,6 +253,14 @@ impl View {
         self.stage.scene.camera.pos = still;
         self.window.pre_present_notify();
         self.gpu.queue.present(tex);
+        // On a first visit the browser takes a while over the shaders, and shows nothing until it is through them.
+        #[cfg(target_arch = "wasm32")]
+        if self.shown < 6 {
+            self.shown += 1;
+            if self.shown == 6 {
+                page::ready();
+            }
+        }
         true
     }
     /// Move the camera to where the viewer has gone. Returns where the scene had put it.

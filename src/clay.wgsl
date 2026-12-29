@@ -11,6 +11,8 @@ struct Frame {
   up: vec4f,            // w: the boil's seed
   sky: vec4f,           // w: how fast a shadow spreads per unit of depth
   ground: vec4f,        // w: the widest it gets, both in shadow map widths
+  fog: vec4f,           // w: 1 if there is any
+  fog_from: vec4f,      // where it begins, where nothing else is left
 }
 struct Object {
   model: mat4x4f,
@@ -213,12 +215,18 @@ fn fuzz(l: vec3f, v: vec3f, n: vec3f, roughness: f32) -> f32 {
   let d = (2.0 + inv) * pow(max(1.0 - nh * nh, 0.0078125), inv * 0.5) / (2.0 * PI);
   return d * saturate(1.0 / (4.0 * (nl + nv - nl * nv)));
 }
+// How much of the fog's colour lies over something this far off.
+fn fogged(depth: f32) -> f32 {
+  if (fr.fog.w < 0.5) { return 0.0; }
+  return smoothstep(fr.fog_from.x, fr.fog_from.y, depth);
+}
 struct Lit { diffuse: vec3f, specular: vec3f, sheen: vec3f, coat: vec3f }
 
 @fragment fn fs(v: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   let to_eye = normalize(v.view);
-  if (LOOK == 3u) { return vec4f(ob.color.rgb * v.color, ob.color.a); }
-  if (LOOK == 2u) { return vec4f(ob.color.rgb * v.color * pow(abs(dot(normalize(v.normal), to_eye)), ob.more.z) * ob.more.y, 1.0); }
+  let fog = fogged(v.view.z);
+  if (LOOK == 3u) { return vec4f(mix(ob.color.rgb * v.color, fr.fog.rgb, fog), ob.color.a); }
+  if (LOOK == 2u) { return vec4f(ob.color.rgb * v.color * pow(abs(dot(normalize(v.normal), to_eye)), ob.more.z) * ob.more.y * (1.0 - fog), 1.0); }
 
   let is_clay = LOOK != 1u;
   var smooth_n = normalize(v.normal);
@@ -290,5 +298,5 @@ struct Lit { diffuse: vec3f, specular: vec3f, sheen: vec3f, coat: vec3f }
     let away = 1.0 - saturate(facing);
     out += wax * 0.10 * color * color * away * away * (0.4 + lum);
   }
-  return vec4f(out, ob.color.a);
+  return vec4f(mix(out, fr.fog.rgb, fog), ob.color.a);
 }

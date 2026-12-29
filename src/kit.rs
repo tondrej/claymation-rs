@@ -377,6 +377,7 @@ pub fn clay_set(s: &mut Scene, o: &Set, light: &str) -> Result<(), String> {
     s.lights = Lights {
         key: times(kc, ki),
         key_pos,
+        at: DVec3::ZERO,
         sky: times(fs, fi),
         ground: times(fg, fi),
         rim: times(rc, ri),

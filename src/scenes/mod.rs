@@ -7,7 +7,7 @@ mod balloon_hill;
 mod breakfast;
 mod bunny;
 mod clay_letters;
-mod lily_pond;
+pub mod lily_pond;
 mod snail_log;
 mod starter;
 

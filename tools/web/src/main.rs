@@ -41,7 +41,7 @@ fn run(words: Vec<String>) -> Result<(), String> {
     }
     let name = name.ok_or(HELP)?;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    if name != "films" && !root.join("examples").join(format!("{name}.rs")).is_file() {
+    if name != "films" && ![format!("{name}.rs"), format!("{name}/main.rs")].iter().any(|f| root.join("examples").join(f).is_file()) {
         return Err(format!("There is no examples/{name}.rs"));
     }
 

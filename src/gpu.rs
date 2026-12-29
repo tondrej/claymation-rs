@@ -1,7 +1,7 @@
 //! Drawing: the key lamp's shadow map, the set, then the lens. Runs on whatever wgpu finds (Vulkan, Metal, D3D12, GL).
 
 use crate::geometry::Geometry;
-use crate::scene::{Look, Material, Scene, look_at};
+use crate::scene::{Look, Material, Scene, hex, look_at};
 use bytemuck::{Pod, Zeroable};
 use glam::{DMat3, DMat4, DVec3};
 use std::collections::HashMap;
@@ -44,6 +44,8 @@ struct FrameU {
     up: [f32; 4],
     sky: [f32; 4],
     ground: [f32; 4],
+    fog: [f32; 4],
+    fog_from: [f32; 4],
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -345,7 +347,7 @@ impl Gpu {
         let onto = DMat4::from_cols_array(&[1.0 / ss, 0.0, 0.0, 0.0, 0.0, 1.0 / ss, 0.0, 0.0, 0.0, 0.0, 1.0 / (near - far), 0.0, 0.0, 0.0, near / (near - far), 1.0]);
         let frame = FrameU {
             proj: m4(cam.projection()),
-            light: m4(onto * look_at(l.key_pos, DVec3::ZERO)),
+            light: m4(onto * look_at(l.key_pos, DVec3::ZERO) * DMat4::from_translation(-l.at)),
             key_dir: f4(toward(l.key_pos), SHADOW as f64),
             key: f4(l.key, l.shadow_bias),
             rim_dir: f4(toward(l.rim_pos), l.shadow_normal_bias),
@@ -353,6 +355,8 @@ impl Gpu {
             up: f4(toward(DVec3::Y), shot.frame.rem_euclid(997) as f64),
             sky: f4(l.sky, l.lamp[0]),
             ground: f4(l.ground, l.lamp[1]),
+            fog: scene.fog.map_or([0.0; 4], |f| f4(hex(f.color), 1.0)),
+            fog_from: scene.fog.map_or([0.0; 4], |f| f4([f.near, f.far, 0.0], 0.0)),
         };
         self.queue.write_buffer(&self.frame_buf, 0, bytemuck::bytes_of(&frame));
 
@@ -438,7 +442,11 @@ impl Gpu {
         }
         let t = self.targets.as_ref().unwrap();
         {
-            let background = if shot.clear { wgpu::Color::TRANSPARENT } else { wgpu::Color::BLACK };
+            let background = match scene.fog.map(|f| hex(f.color)) {
+                _ if shot.clear => wgpu::Color::TRANSPARENT,
+                Some([r, g, b]) => wgpu::Color { r, g, b, a: 1.0 },
+                None => wgpu::Color::BLACK,
+            };
             let color = wgpu::RenderPassColorAttachment { view: &t.color, depth_slice: None, resolve_target: Some(&t.a), ops: wgpu::Operations { load: wgpu::LoadOp::Clear(background), store: wgpu::StoreOp::Discard } };
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("set"), color_attachments: &[Some(color)], depth_stencil_attachment: Some(clear_depth(&t.depth)), ..Default::default() });
             pass.set_bind_group(0, &self.frame_bind, &[]);

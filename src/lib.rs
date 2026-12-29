@@ -8,11 +8,13 @@ pub mod export;
 pub mod geometry;
 pub mod gpu;
 pub mod input;
+pub mod keep;
 pub mod kit;
 pub mod player;
 pub mod scene;
 pub mod scenes;
 pub mod sdf;
+pub mod sound;
 pub mod stage;
 pub mod text;
 
@@ -23,9 +25,11 @@ pub mod prelude {
     pub use crate::geometry::{Geometry, Sculpt, sculpt};
     pub use crate::gpu::Lens;
     pub use crate::input::{Digits, Input, KeyCode};
+    pub use crate::keep;
     pub use crate::kit::*;
     pub use crate::scene::*;
     pub use crate::sdf::{Bounds, Hand, Sdf, handmade, hash3, noise3, op, sd};
+    pub use crate::sound::Sound;
     pub use crate::stage::{Film, Live, Meta};
     pub use crate::text::{Align, Logo, Style, Text, can_spell, logo, logo_shape, text_shape};
     pub use glam::{DMat4, DQuat, DVec2, DVec3, dvec2, dvec3};

@@ -35,8 +35,15 @@ wgpu = "31"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["console", "Document", "Element", "HtmlCanvasElement", "HtmlElement", "Location", "Window"] }
+web-sys = { version = "0.3", features = [
+    "AudioBuffer", "AudioBufferSourceNode", "AudioContext", "AudioContextState", "AudioDestinationNode", "AudioNode",
+    "console", "Document", "Element", "HtmlCanvasElement", "HtmlElement", "Location", "Storage", "Window",
+] }
 wgpu = { version = "31", default-features = false, features = ["std", "wgsl"] }
+
+# Sound. On Linux this would need ALSA's headers to build, so a window there is silent; a browser is not.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+cpal = "0.18"
 
 [workspace]
 members = ["tools/web"]

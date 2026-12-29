@@ -27,6 +27,10 @@ pub struct Input {
     pub fingers: Vec<(u64, DVec2)>,
     /// Seconds the game has been open.
     pub time: f64,
+    /// The player looked away since the last call: another window, another tab. A good moment to pause.
+    pub away: bool,
+    /// Somebody can play: the game is in a window or on a page. Not so while it is being filmed.
+    pub live: bool,
 }
 impl Input {
     pub fn held(&self, k: KeyCode) -> bool {
@@ -90,12 +94,13 @@ impl Input {
         self.released.extend(self.held.drain());
         self.fingers.clear();
         self.down = false;
+        self.away = true;
     }
     /// The game has seen what is new.
     pub(crate) fn seen(&mut self) {
         self.pressed.clear();
         self.released.clear();
-        (self.clicked, self.moved, self.wheel) = (false, false, 0.0);
+        (self.clicked, self.moved, self.away, self.wheel) = (false, false, false, 0.0);
     }
 }
 
@@ -149,7 +154,8 @@ impl Scene {
 pub struct Digits {
     pub group: Id,
     slots: Vec<Id>,
-    figures: Vec<Mesh>,
+    /// The ten figures, 0 to 9.
+    pub figures: Vec<Mesh>,
     step: f64,
 }
 impl Digits {

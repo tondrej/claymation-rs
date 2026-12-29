@@ -41,13 +41,36 @@ fn reed(s: &mut Scene, (x, z): (f64, f64), h: f64, lean: f64, n: i32, headed: bo
     s[leaf].at(x + 0.09, 0.0, z + 0.05).turn(0.05, n as f64, -0.25 - lean * 0.4);
 }
 /// A flattened disc with a notch and carved veins.
-fn pad(r: f64) -> Sdf {
+pub fn pad(r: f64) -> Sdf {
     let mut f = op::carve(0.03, sd::cylinder(0.0, 0.0, 0.0, r, 0.035, 0.03), sd::cube(r * 0.7, 0.0, 0.0, r * 0.7, 0.2, 0.06, 0.02));
     for i in 0..6 {
         let (sn, c) = (0.6 + i as f64 * 0.95).sin_cos();
         f = op::carve(0.02, f, sd::capsule([0.0, 0.04, 0.0], [c * r * 0.8, 0.04, sn * r * 0.8], 0.012, 0.012));
     }
     f
+}
+/// The frog. Origin at its feet; faces +z.
+pub fn frog(s: &mut Scene, parent: Id) -> Id {
+    let frog = s.group(parent);
+    let torso = op::blend(0.12, [sd::ellipsoid(0.0, 0.3, 0.0, 0.36, 0.27, 0.33), sd::ellipsoid(0.0, 0.44, 0.12, 0.3, 0.2, 0.25)]);
+    let both = |f: fn(f64) -> Sdf| [f(-1.0), f(1.0)];
+    let mut parts = vec![torso.clone()];
+    parts.extend(both(|x| sd::ellipsoid(x * 0.17, 0.6, 0.16, 0.12, 0.11, 0.11))); // eye bumps
+    parts.extend(both(|x| sd::capsule([x * 0.28, 0.14, -0.08], [x * 0.44, 0.06, 0.12], 0.11, 0.08))); // thighs
+    parts.extend(both(|x| sd::capsule([x * 0.2, 0.25, 0.22], [x * 0.24, 0.04, 0.32], 0.06, 0.045))); // arms
+    let mouth = sd::coil(&[[-0.2, 0.42, 0.3], [-0.1, 0.385, 0.37], [0.0, 0.378, 0.385], [0.1, 0.385, 0.37], [0.2, 0.42, 0.3]], 0.016, 0.016);
+    s.piece(frog, op::carve(0.02, op::blend(0.08, parts), mouth), [-0.62, -0.05, -0.5, 0.62, 0.8, 0.6], 0x6fbf4a, seed(160).dents(2).detail(64.0));
+    let belly = op::skin(torso, sd::ellipsoid(0.0, 0.17, 0.3, 0.24, 0.17, 0.3), 0.03, 0.04);
+    s.piece(frog, belly, [-0.4, -0.02, 0.0, 0.4, 0.55, 0.5], 0xd9eaa2, seed(161).lumps(0.4).dents(0).detail(64.0));
+    let feet = both(|x| sd::ellipsoid(x * 0.42, 0.03, 0.2, 0.13, 0.04, 0.1)).into_iter().chain(both(|x| sd::ellipsoid(x * 0.25, 0.03, 0.36, 0.08, 0.035, 0.07)));
+    s.piece(frog, op::union(feet), [-0.6, -0.03, -0.05, 0.6, 0.1, 0.5], 0x5aa83a, seed(162).dents(0).detail(70.0));
+    let cheeks = op::union(both(|x| sd::ellipsoid(x * 0.24, 0.42, 0.27, 0.055, 0.035, 0.02)));
+    s.piece(frog, cheeks, [-0.35, 0.35, 0.2, 0.35, 0.5, 0.33], 0xf28c8c, seed(163).lumps(0.2).dents(0).detail(120.0).aloft());
+    for side in [-1.0, 1.0] {
+        let e = s.eye(frog, 0.1);
+        s[e].at(side * 0.17, 0.66, 0.2).turn(0.0, side * 0.2, 0.0);
+    }
+    frog
 }
 /// The short way round from facing `a` to facing `b`.
 fn turn_to(b: f64) -> f64 {
@@ -201,26 +224,7 @@ fn build(s: &mut Scene) -> Live {
         (w, side)
     });
 
-    // The frog. Origin at its feet; faces +z.
-    let frog = s.group(ROOT);
-    let torso = op::blend(0.12, [sd::ellipsoid(0.0, 0.3, 0.0, 0.36, 0.27, 0.33), sd::ellipsoid(0.0, 0.44, 0.12, 0.3, 0.2, 0.25)]);
-    let both = |f: fn(f64) -> Sdf| [f(-1.0), f(1.0)];
-    let mut parts = vec![torso.clone()];
-    parts.extend(both(|x| sd::ellipsoid(x * 0.17, 0.6, 0.16, 0.12, 0.11, 0.11))); // eye bumps
-    parts.extend(both(|x| sd::capsule([x * 0.28, 0.14, -0.08], [x * 0.44, 0.06, 0.12], 0.11, 0.08))); // thighs
-    parts.extend(both(|x| sd::capsule([x * 0.2, 0.25, 0.22], [x * 0.24, 0.04, 0.32], 0.06, 0.045))); // arms
-    let mouth = sd::coil(&[[-0.2, 0.42, 0.3], [-0.1, 0.385, 0.37], [0.0, 0.378, 0.385], [0.1, 0.385, 0.37], [0.2, 0.42, 0.3]], 0.016, 0.016);
-    s.piece(frog, op::carve(0.02, op::blend(0.08, parts), mouth), [-0.62, -0.05, -0.5, 0.62, 0.8, 0.6], 0x6fbf4a, seed(160).dents(2).detail(64.0));
-    let belly = op::skin(torso, sd::ellipsoid(0.0, 0.17, 0.3, 0.24, 0.17, 0.3), 0.03, 0.04);
-    s.piece(frog, belly, [-0.4, -0.02, 0.0, 0.4, 0.55, 0.5], 0xd9eaa2, seed(161).lumps(0.4).dents(0).detail(64.0));
-    let feet = both(|x| sd::ellipsoid(x * 0.42, 0.03, 0.2, 0.13, 0.04, 0.1)).into_iter().chain(both(|x| sd::ellipsoid(x * 0.25, 0.03, 0.36, 0.08, 0.035, 0.07)));
-    s.piece(frog, op::union(feet), [-0.6, -0.03, -0.05, 0.6, 0.1, 0.5], 0x5aa83a, seed(162).dents(0).detail(70.0));
-    let cheeks = op::union(both(|x| sd::ellipsoid(x * 0.24, 0.42, 0.27, 0.055, 0.035, 0.02)));
-    s.piece(frog, cheeks, [-0.35, 0.35, 0.2, 0.35, 0.5, 0.33], 0xf28c8c, seed(163).lumps(0.2).dents(0).detail(120.0).aloft());
-    for side in [-1.0, 1.0] {
-        let e = s.eye(frog, 0.1);
-        s[e].at(side * 0.17, 0.66, 0.2).turn(0.0, side * 0.2, 0.0);
-    }
+    let frog = frog(s, ROOT);
 
     // Ripple rings that spread where the frog takes off and lands.
     let foam = Arc::new(m().shine(0.9).detail(0.4).boil(0.002).color(0x9fd6e0));

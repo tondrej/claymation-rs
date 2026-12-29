@@ -201,6 +201,8 @@ fn perspective(fov: f64, aspect: f64, near: f64, far: f64) -> DMat4 {
 pub struct Lights {
     pub key: Rgb,
     pub key_pos: DVec3,
+    /// What the lamps stand round and the shadows are sharpest at. Move it along with a camera that travels.
+    pub at: DVec3,
     pub sky: Rgb,
     pub ground: Rgb,
     pub rim: Rgb,
@@ -214,15 +216,28 @@ pub struct Lights {
     pub lamp: [f64; 2],
 }
 
+/// Distance that swallows things: nothing of it before `near`, nothing but it past `far`, both measured from the camera.
+/// Its colour also fills the picture where there is nothing at all.
+#[derive(Clone, Copy, Debug)]
+pub struct Fog {
+    pub color: u32,
+    pub near: f64,
+    pub far: f64,
+}
+
 pub struct Scene {
     pub nodes: Vec<Node>,
     pub camera: Camera,
     pub lights: Lights,
+    pub fog: Option<Fog>,
     /// The backdrop and the mat: everything that is the set and not the subject.
     pub set: Id,
     pub backdrop: Id,
     /// Keys, mouse and fingers, for games.
     pub input: crate::input::Input,
+    pub(crate) speaker: crate::sound::Speaker,
+    /// Places in `nodes` that removed things have left.
+    free: Vec<Id>,
 }
 
 impl Index<Id> for Scene {
@@ -248,6 +263,7 @@ impl Scene {
             lights: Lights {
                 key: [1.0; 3],
                 key_pos: DVec3::ONE,
+                at: DVec3::ZERO,
                 sky: [1.0; 3],
                 ground: [1.0; 3],
                 rim: [0.0; 3],
@@ -258,16 +274,24 @@ impl Scene {
                 shadow_normal_bias: 0.02,
                 lamp: [0.0; 2],
             },
+            fog: None,
             set: ROOT,
             backdrop: ROOT,
             input: Default::default(),
+            speaker: Default::default(),
+            free: vec![],
         };
         s.push(None, None);
         s
     }
     fn push(&mut self, mesh: Option<Mesh>, parent: Option<Id>) -> Id {
-        let id = Id(self.nodes.len());
-        self.nodes.push(Node { name: String::new(), pos: DVec3::ZERO, rot: DQuat::IDENTITY, scale: DVec3::ONE, visible: true, mesh, parent, children: vec![] });
+        let node = Node { name: String::new(), pos: DVec3::ZERO, rot: DQuat::IDENTITY, scale: DVec3::ONE, visible: true, mesh, parent, children: vec![] };
+        let id = self.free.pop().unwrap_or(Id(self.nodes.len()));
+        if id.0 < self.nodes.len() {
+            self[id] = node;
+        } else {
+            self.nodes.push(node);
+        }
         if let Some(p) = parent {
             self[p].children.push(id);
         }
@@ -290,6 +314,20 @@ impl Scene {
             self.copy(c, id);
         }
         id
+    }
+    /// Take something out for good, and all that hangs from it, for worlds that go on and on. Its `Id`s are used again
+    /// for what is made next, so keep none of them.
+    pub fn remove(&mut self, id: Id) {
+        // Whoever has no parent is the top of the tree, or gone already.
+        let Some(p) = self[id].parent.take() else { return };
+        self[p].children.retain(|c| *c != id);
+        let mut todo = vec![id];
+        while let Some(i) = todo.pop() {
+            let n = &mut self[i];
+            (n.parent, n.mesh) = (None, None);
+            todo.append(&mut n.children);
+            self.free.push(i);
+        }
     }
     /// Everything from `top` down, parents first, with its place in the world and whether it shows.
     pub fn walk(&self, top: Id) -> Vec<(Id, DMat4, bool)> {
