@@ -97,6 +97,7 @@ impl Stage {
     fn play(&mut self, dt: f64) {
         if let Some(f) = &mut self.live.play {
             self.scene.input.time += dt;
+            self.scene.unchanged = false;
             f(&mut self.scene, dt);
             self.scene.input.seen();
         }
@@ -154,7 +155,7 @@ impl Stage {
         let game = self.is_game();
         self.play(dt.min(0.1));
         if !self.clock.tick(dt) {
-            return game;
+            return game && !self.scene.unchanged;
         }
         let n = (self.meta.seconds * self.clock.fps).round() as i64;
         if self.meta.looped && n > 0 && self.clock.frame >= n {
@@ -162,7 +163,7 @@ impl Stage {
             self.clock.set((self.clock.real - self.meta.seconds * laps).max(0.0));
         }
         self.update();
-        true
+        !(game && self.scene.unchanged)
     }
     pub fn shot(&self, width: u32, height: u32) -> Shot {
         Shot { width, height, frame: self.clock.frame, lens: self.meta.lens, clear: self.clear }

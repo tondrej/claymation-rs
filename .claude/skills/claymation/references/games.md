@@ -13,7 +13,7 @@ Live::default()
     })
 ```
 
-`play` is called for every picture the screen shows, with the seconds since the last one (at most 0.1). **Multiply every speed by `dt`**: screens run at 60, 120 or 144. `update` may be there too and is still called 12 times a second. A game never loops, so `seconds` means nothing.
+`play` is called for every picture the screen shows, with the seconds since the last one (at most 0.1). **Multiply every speed by `dt`**: screens run at 60, 120 or 144. If the game moves in steps, set `s.unchanged = true` in every call in which nothing moved: that picture is not drawn again, which matters most on phones. `update` may be there too and is still called 12 times a second. A game never loops, so `seconds` means nothing.
 
 ## Controls: `s.input`
 
@@ -77,5 +77,6 @@ A browser sculpts on one thread. Keep the scene light: `detail` near 50 for thin
 ## Check it
 
 1. `--still 1` shows the opening screen. With nobody playing, the game gets no input.
-2. Play it with the browser tools: press keys, take screenshots, read the console. Try 375x812 as well: on a tall screen the hero must stay in view at both ends of its run (`tall_width`, `tall_target`) and the ground must reach the bottom edge.
-3. Rules worth trusting get a test like those in `tests/games.rs`, which feeds `input.key(..)` and calls `stage.step(dt)`.
+2. Mind phones: pages shrink the picture by themselves on a slow device, but cannot spare it triangles or `play`'s own work. `?fps` in the address shows size, time and pictures a second.
+3. Play it with the browser tools: press keys, take screenshots, read the console. Try 375x812 as well: on a tall screen the hero must stay in view at both ends of its run (`tall_width`, `tall_target`) and the ground must reach the bottom edge.
+4. Rules worth trusting get a test like those in `tests/games.rs`, which feeds `input.key(..)` and calls `stage.step(dt)`.

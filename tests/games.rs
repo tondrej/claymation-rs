@@ -151,3 +151,15 @@ fn looking_away_is_told_once() {
     s.step(DT);
     assert!(!s.scene.input.away);
 }
+
+#[test]
+fn a_game_can_say_that_nothing_moved() {
+    fn build(_: &mut Scene) -> Live {
+        let mut clock = Clock::new(12.0);
+        Live::default().play(move |s, dt| s.unchanged = !clock.tick(dt))
+    }
+    let film = Film { name: "calm", about: "", meta: Meta::default, build };
+    let mut s = Stage::new(&film, Meta::default(), 1.5).unwrap();
+    let drawn = (0..120).filter(|_| s.step(DT)).count();
+    assert!((23..=25).contains(&drawn), "{drawn} pictures in two seconds of twelve");
+}

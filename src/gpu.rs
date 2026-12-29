@@ -79,6 +79,9 @@ struct Uploaded {
     idx: wgpu::Buffer,
     count: u32,
     used: u64,
+    /// A ball round all of it.
+    middle: DVec3,
+    reach: f64,
 }
 /// The render states a mesh can need.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -320,7 +323,10 @@ impl Gpu {
             }
         };
         let idx = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&g.idx), usage: wgpu::BufferUsages::INDEX });
-        self.uploaded.insert(g.id, Uploaded { pos: vertices(&g.pos), nrm: vertices(&g.nrm), col, rest: g.rest.as_ref().map(|r| vertices(r)), idx, count: g.idx.len() as u32, used: tick });
+        let ends = |k: usize| g.pos.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), p| (a.min(p[k]), b.max(p[k])));
+        let middle = DVec3::from([0, 1, 2].map(|k| (ends(k).0 as f64 + ends(k).1 as f64) / 2.0));
+        let reach = g.pos.iter().map(|p| middle.distance_squared(DVec3::from(p.map(f64::from)))).fold(0.0, f64::max).sqrt();
+        self.uploaded.insert(g.id, Uploaded { middle, reach, pos: vertices(&g.pos), nrm: vertices(&g.nrm), col, rest: g.rest.as_ref().map(|r| vertices(r)), idx, count: g.idx.len() as u32, used: tick });
     }
     fn resize(&mut self, (width, height): (u32, u32)) {
         if self.targets.as_ref().is_some_and(|t| t.size == (width, height)) {
@@ -345,9 +351,13 @@ impl Gpu {
         let toward = |p: DVec3| view.transform_vector3(p.normalize()).into();
         let [ss, near, far] = l.shadow;
         let onto = DMat4::from_cols_array(&[1.0 / ss, 0.0, 0.0, 0.0, 0.0, 1.0 / ss, 0.0, 0.0, 0.0, 0.0, 1.0 / (near - far), 0.0, 0.0, 0.0, near / (near - far), 1.0]);
+        let light = onto * look_at(l.key_pos, DVec3::ZERO) * DMat4::from_translation(-l.at);
+        // The planes left, right, below and above the picture, facing in.
+        let rows = (cam.projection() * view).transpose();
+        let sides = [rows.w_axis + rows.x_axis, rows.w_axis - rows.x_axis, rows.w_axis + rows.y_axis, rows.w_axis - rows.y_axis].map(|p| p / p.truncate().length());
         let frame = FrameU {
             proj: m4(cam.projection()),
-            light: m4(onto * look_at(l.key_pos, DVec3::ZERO) * DMat4::from_translation(-l.at)),
+            light: m4(light),
             key_dir: f4(toward(l.key_pos), SHADOW as f64),
             key: f4(l.key, l.shadow_bias),
             rim_dir: f4(toward(l.rim_pos), l.shadow_normal_bias),
@@ -360,12 +370,14 @@ impl Gpu {
         };
         self.queue.write_buffer(&self.frame_buf, 0, bytemuck::bytes_of(&frame));
 
-        // What there is to draw, and in what order: solid things as they come, then see-through ones from the back.
+        // What there is to draw, and in what order: solid things from the front, as what they hide costs nothing, then see-through ones from the back.
         struct Item {
             geo: u64,
             rest: bool,
             draw: Pipe,
             casts: Option<Pipe>,
+            /// Whether any of it can be in the picture.
+            seen: bool,
             through: bool,
             depth: f64,
         }
@@ -389,7 +401,16 @@ impl Gpu {
             };
             let blend = if m.look == Look::Glow { 2 } else { m.transparent as u8 };
             let draw = Pipe::Draw { look, double: m.double_sided, mirrored, blend, offset: m.offset_depth };
-            let casts = mesh.casts.then_some(Pipe::Shadow { double: m.double_sided, mirrored });
+            // Leave out what lies outside the picture, and out of the shadows what the lamp's map does not reach.
+            let ball = &self.uploaded[&mesh.geo.id];
+            let widest = world.x_axis.length().max(world.y_axis.length()).max(world.z_axis.length());
+            let (at, reach) = (world.transform_point3(ball.middle), (ball.reach + m.clay.boil.abs()) * widest * 1.01 + 0.01);
+            let seen = sides.iter().all(|s| s.truncate().dot(at) + s.w > -reach);
+            let onto_map = light.transform_point3(at);
+            let casts = (mesh.casts && onto_map.x.abs().max(onto_map.y.abs()) < 1.0 + reach / ss).then_some(Pipe::Shadow { double: m.double_sided, mirrored });
+            if !seen && casts.is_none() {
+                continue;
+            }
             self.pipeline(draw);
             casts.into_iter().for_each(|p| self.pipeline(p));
             let c = &m.clay;
@@ -408,7 +429,7 @@ impl Gpu {
             };
             bytes.extend_from_slice(bytemuck::bytes_of(&object));
             bytes.resize(bytes.len().next_multiple_of(STRIDE as usize), 0);
-            items.push(Item { geo: mesh.geo.id, rest, draw, casts, through: m.transparent, depth: model_view.w_axis.z });
+            items.push(Item { geo: mesh.geo.id, rest, draw, casts, seen, through: m.transparent, depth: if m.transparent { model_view.w_axis.z } else { view.transform_point3(at).z } });
         }
         if self.objects.as_ref().is_none_or(|o| o.0 < bytes.len() as u64) {
             let size = (bytes.len() as u64).next_power_of_two().max(STRIDE * 16);
@@ -419,10 +440,10 @@ impl Gpu {
         }
         let (_, buffer, objects) = self.objects.as_ref().unwrap();
         self.queue.write_buffer(buffer, 0, &bytes);
-        let mut order: Vec<usize> = (0..items.len()).collect();
+        let mut order: Vec<usize> = (0..items.len()).filter(|i| items[*i].seen).collect();
         order.sort_by(|&a, &b| {
             let (a, b) = (&items[a], &items[b]);
-            a.through.cmp(&b.through).then(if a.through { a.depth.total_cmp(&b.depth) } else { std::cmp::Ordering::Equal })
+            a.through.cmp(&b.through).then(if a.through { a.depth.total_cmp(&b.depth) } else { b.depth.total_cmp(&a.depth) })
         });
 
         let mut enc = self.device.create_command_encoder(&Default::default());

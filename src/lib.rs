@@ -10,6 +10,8 @@ pub mod gpu;
 pub mod input;
 pub mod keep;
 pub mod kit;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod pace;
 pub mod player;
 pub mod scene;
 pub mod scenes;

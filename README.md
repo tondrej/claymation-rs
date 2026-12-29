@@ -74,6 +74,10 @@ same; each visitor downloads only the one they need, and the fallback is the lar
 host compresses it). Browsers allow WebGPU only on https pages, so a plain http address gets the fallback. Add `?webgl`
 to the address to try it.
 
+A page measures how long its pictures take and draws them smaller on a slow device, so phones can keep up. Add `?fps` to
+the address to see the size, the time and the number of pictures a second. A game that moves in steps, as Pad Hop does,
+sets `s.unchanged` when nothing has moved, and the same picture is not drawn again.
+
 `Sound` makes short sounds from notes and noise and `s.play(&sound)` plays them, in browsers and in windows on Windows
 and macOS. On Linux a window is silent, so that building needs no audio headers. `keep::save` remembers a best score.
 

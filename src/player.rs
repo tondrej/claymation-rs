@@ -40,6 +40,11 @@ struct View {
     /// How many pictures the page has shown, up to the few that matter.
     #[cfg(target_arch = "wasm32")]
     shown: u32,
+    /// How long pictures take here, and so how large they should be.
+    #[cfg(target_arch = "wasm32")]
+    timing: page::Timing,
+    /// The picture on the screen is out of date, whatever the game says.
+    stale: bool,
     /// When to draw again if the screen would not take the last picture.
     again: Option<Instant>,
     pointer: DVec2,
@@ -82,7 +87,63 @@ pub fn play(_: &Film, _: Meta, _: &Path) -> Result<(), String> {
 /// The page round the canvas. It has a canvas called "clay", and a "note" to read while the clay is being made.
 #[cfg(target_arch = "wasm32")]
 mod page {
+    use crate::gpu::Gpu;
+    use crate::pace::Pace;
+    use std::sync::{Arc, Mutex};
     use web_sys::wasm_bindgen::JsCast;
+    use web_time::Instant;
+
+    /// How long pictures take, from handing one over until the device has drawn it.
+    pub struct Timing {
+        pub pace: Pace,
+        /// The next picture should have another size.
+        pub resize: bool,
+        waiting: u32,
+        last_wanted: Instant,
+        done: Arc<Mutex<Vec<f64>>>,
+        /// `?fps` in the address: show the numbers in a corner. For each picture: when it was sent.
+        meter: Option<Vec<Instant>>,
+    }
+    impl Timing {
+        pub fn new() -> Self {
+            // A phone starts small, and gets larger pictures once it has shown that it can draw them.
+            let phone = web_sys::window().and_then(|w| w.match_media("(pointer: coarse)").ok()?).is_some_and(|m| m.matches());
+            let search = web_sys::window().and_then(|w| w.location().search().ok()).unwrap_or_default();
+            let meter = search.trim_start_matches('?').split('&').any(|p| p == "fps").then(Vec::new);
+            Timing { pace: Pace::new(if phone { 0.6e6 } else { f64::INFINITY }), resize: false, waiting: 0, last_wanted: Instant::now(), done: Default::default(), meter }
+        }
+        /// The game has something new to show.
+        pub fn wanted(&mut self) {
+            let now = Instant::now();
+            self.pace.wanted((now - std::mem::replace(&mut self.last_wanted, now)).as_secs_f64() * 1e3);
+        }
+        /// A picture has been handed over.
+        pub fn sent(&mut self, gpu: &Gpu, (w, h): (u32, u32)) {
+            self.waiting += 1;
+            let (now, done) = (Instant::now(), self.done.clone());
+            gpu.queue.on_submitted_work_done(move || done.lock().unwrap().push(now.elapsed().as_secs_f64() * 1e3));
+            if let Some(sent) = &mut self.meter {
+                sent.push(now);
+                sent.retain(|t| t.elapsed().as_secs_f64() < 2.0);
+                if let Some(m) = find("meter") {
+                    m.set_text_content(Some(&format!("{w} x {h}, {:.0} ms, {:.0} a second, {}", self.pace.usual, sent.len() as f64 / 2.0, gpu.name)));
+                    let _ = m.remove_attribute("hidden");
+                }
+            }
+        }
+        /// See what has been drawn.
+        pub fn look(&mut self, gpu: &Gpu, (w, h): (u32, u32)) {
+            let _ = gpu.device.poll(wgpu::PollType::Poll); // WebGL only tells when asked
+            let done = std::mem::take(&mut *self.done.lock().unwrap());
+            self.waiting -= done.len() as u32;
+            for ms in done {
+                self.resize |= self.pace.took(ms, w as f64 * h as f64);
+            }
+        }
+        pub fn behind(&self) -> bool {
+            self.waiting >= 2
+        }
+    }
     fn find(id: &str) -> Option<web_sys::Element> {
         web_sys::window()?.document()?.get_element_by_id(id)
     }
@@ -112,18 +173,10 @@ mod page {
     }
 }
 
-/// The largest picture drawn for a page, in pixels. Phones have screens finer than clay needs.
-#[cfg(target_arch = "wasm32")]
-const MOST: f64 = 1920.0 * 1080.0;
-
-/// How large to draw for a window of this size.
-fn drawn(s: PhysicalSize<u32>, limit: u32) -> (u32, u32) {
+/// How large to draw for a window of this size, with no more pixels than this.
+fn drawn(s: PhysicalSize<u32>, limit: u32, pixels: f64) -> (u32, u32) {
     let (w, h) = (s.width.max(1) as f64, s.height.max(1) as f64);
-    #[cfg(target_arch = "wasm32")]
-    let k = (MOST / (w * h)).sqrt().min(1.0);
-    #[cfg(not(target_arch = "wasm32"))]
-    let k = 1.0;
-    let k = f64::min(k, limit as f64 / w.max(h));
+    let k = (pixels / (w * h)).sqrt().min(limit as f64 / w.max(h)).min(1.0);
     (((w * k) as u32).max(1), ((h * k) as u32).max(1))
 }
 
@@ -178,7 +231,13 @@ impl View {
         // The lens writes finished sRGB values itself, so the window must not encode them again.
         let plain = [wgpu::TextureFormat::Bgra8Unorm, wgpu::TextureFormat::Rgba8Unorm];
         let format = *can.formats.iter().find(|f| plain.contains(f)).ok_or("this screen takes no plain 8-bit pictures")?;
-        let (width, height) = drawn(window.inner_size(), gpu.max_size());
+        #[cfg(target_arch = "wasm32")]
+        let timing = page::Timing::new();
+        #[cfg(target_arch = "wasm32")]
+        let pixels = timing.pace.pixels;
+        #[cfg(not(target_arch = "wasm32"))]
+        let pixels = f64::INFINITY;
+        let (width, height) = drawn(window.inner_size(), gpu.max_size(), pixels);
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
@@ -194,7 +253,7 @@ impl View {
         let mut stage = Stage::new(&film, meta, width as f64 / height as f64)?;
         stage.scene.input.live = true;
         stage.pose(0.0);
-        Ok(View { window, surface, config, gpu, stage, playing: true, last: Instant::now(), #[cfg(target_arch = "wasm32")] shown: 0, again: None, pointer: DVec2::ZERO, dragging: false, orbit: DVec3::ZERO })
+        Ok(View { window, surface, config, gpu, stage, playing: true, last: Instant::now(), #[cfg(target_arch = "wasm32")] shown: 0, #[cfg(target_arch = "wasm32")] timing, stale: true, again: None, pointer: DVec2::ZERO, dragging: false, orbit: DVec3::ZERO })
     }
     /// A place in the window as the game sees it.
     fn place(&self, p: PhysicalPosition<f64>) -> DVec2 {
@@ -210,12 +269,45 @@ impl View {
     /// A game moves with every picture the screen shows, so each one asks for the next.
     fn play(&mut self) {
         let dt = self.passed();
-        self.stage.step(dt);
-        if self.draw() {
+        let new = self.stage.step(dt);
+        self.stale |= new;
+        #[cfg(target_arch = "wasm32")]
+        {
+            if new {
+                self.timing.wanted();
+            }
+            self.stale |= self.shown < 6; // still under the note
+            self.timing.look(&self.gpu, (self.config.width, self.config.height));
+            if self.timing.behind() {
+                return self.window.request_redraw(); // more pictures would only wait in line
+            }
+            // A new size wipes the page, so take it only when a picture follows at once.
+            if std::mem::take(&mut self.timing.resize) {
+                self.fit(self.window.inner_size());
+            }
+        }
+        if !self.stale {
+            // Nothing moved. A page is called again when the screen is next due; a window would be at once.
+            #[cfg(target_arch = "wasm32")]
+            self.window.request_redraw();
+            #[cfg(not(target_arch = "wasm32"))]
+            (self.again = Some(self.last + Duration::from_millis(8)));
+        } else if self.draw() {
+            self.stale = false;
             self.window.request_redraw();
         } else {
             self.again = Some(self.last + Duration::from_millis(50)); // hidden, perhaps: no hurry
         }
+    }
+    /// Draw for a window of this size from now on.
+    fn fit(&mut self, s: PhysicalSize<u32>) {
+        #[cfg(target_arch = "wasm32")]
+        let pixels = self.timing.pace.pixels;
+        #[cfg(not(target_arch = "wasm32"))]
+        let pixels = f64::INFINITY;
+        (self.config.width, self.config.height) = drawn(s, self.gpu.max_size(), pixels);
+        self.surface.configure(&self.gpu.device, &self.config);
+        self.stale = true;
     }
     /// What a game is told of. The rest is for the window.
     fn control(&mut self, event: &WindowEvent) {
@@ -253,6 +345,8 @@ impl View {
         self.stage.scene.camera.pos = still;
         self.window.pre_present_notify();
         self.gpu.queue.present(tex);
+        #[cfg(target_arch = "wasm32")]
+        self.timing.sent(&self.gpu, (self.config.width, self.config.height));
         // On a first visit the browser takes a while over the shaders, and shows nothing until it is through them.
         #[cfg(target_arch = "wasm32")]
         if self.shown < 6 {
@@ -360,8 +454,7 @@ impl ApplicationHandler<Opened> for Player {
             WindowEvent::RedrawRequested if game => v.play(),
             WindowEvent::RedrawRequested => drop(v.draw()),
             WindowEvent::Resized(s) if s.width > 0 && s.height > 0 => {
-                (v.config.width, v.config.height) = drawn(s, v.gpu.max_size());
-                v.surface.configure(&v.gpu.device, &v.config);
+                v.fit(s);
                 v.stage.resize(s.width as f64 / s.height as f64);
                 v.window.request_redraw();
             }

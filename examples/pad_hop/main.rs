@@ -93,12 +93,12 @@ impl Kit {
             s.piece(shelf, sd::coil(&line, 0.022, 0.012), [-0.4, -0.05, -0.4, 0.4, 0.05, 0.4], &pale, seed(40 + n).lumps(0.3).dents(0).detail(70.0).aloft())
         });
         let round = [-PAD - 0.1, -0.08, -PAD - 0.1, PAD + 0.1, 0.08, PAD + 0.1];
-        let pads = [(50, 0x7dbd5a), (51, 0x5f9f47), (52, 0x9cc75e)].map(|(n, c)| s.piece(shelf, lily_pond::pad(PAD), round, c, seed(n).lumps(0.8).dents(3).detail(44.0).aloft()));
+        let pads = [(50, 0x7dbd5a), (51, 0x5f9f47), (52, 0x9cc75e)].map(|(n, c)| s.piece(shelf, lily_pond::pad(PAD), round, c, seed(n).lumps(0.8).dents(3).detail(35.0).aloft()));
         let bud = op::blend(0.03, [sd::ellipsoid(0.0, 0.09, 0.0, 0.07, 0.11, 0.07), sd::drop(0.0, 0.17, 0.0, 0.05, 0.005, 0.09)]);
         let bud = s.piece(shelf, bud, [-0.1, -0.02, -0.1, 0.1, 0.3, 0.1], 0xee9ab4, seed(60).dents(0).detail(100.0).aloft());
 
         let blades = (0..5).map(|k| sd::drop(k as f64 * 0.06 - 0.12, 0.0, (k as f64 * 2.0).sin() * 0.04, 0.035, 0.004, 0.16 + (k % 2) as f64 * 0.08));
-        let tuft = s.piece(shelf, op::union(blades), [-0.2, -0.02, -0.1, 0.2, 0.28, 0.1], 0x75b257, seed(71).lumps(0.3).dents(0).detail(64.0));
+        let tuft = s.piece(shelf, op::union(blades), [-0.2, -0.02, -0.1, 0.2, 0.28, 0.1], 0x75b257, seed(71).lumps(0.3).dents(0).detail(40.0));
         let pebbles = [(1, 0xa59886), (2, 0xcdbfa8)].map(|(k, c)| {
             s.piece(shelf, sd::ellipsoid(0.0, 0.05, 0.0, 0.1 + k as f64 * 0.02, 0.06, 0.08), [-0.16, -0.02, -0.12, 0.16, 0.13, 0.12], c, seed(91 + k).dents(0).detail(90.0))
         });
@@ -185,7 +185,7 @@ impl Kit {
         let lawn = [[0.52, 0.28], [0.62, 0.345], [1.4, 0.365], [3.4, 0.385], [9.0, 0.4]]; // far out, for the widest of windows
         // A strip's lumps go by its place along z, so rows cut from one long run join with no seam. The grass takes the same
         // lumps as the mud, and so sits right on it.
-        let run = Strip { start: -i as f64 * ROW - ROW / 2.0, seed: if side > 0 { 70 } else { 71 }, lumps: 0.05, size: 0.45, spacing: 0.07, ..Strip::default() };
+        let run = Strip { start: -i as f64 * ROW - ROW / 2.0, seed: if side > 0 { 70 } else { 71 }, lumps: 0.05, size: 0.45, spacing: 0.11, ..Strip::default() };
         let x = side as f64;
         let place = |s: &mut Scene, geo: Geometry, mat: &Arc<Material>, casts: bool| {
             let id = s.mesh(group, mesh(geo, mat.clone(), casts, true));
@@ -219,7 +219,7 @@ fn across(i: i64, depth: f64, mud: &Arc<Material>, lawn: &Arc<Material>) -> [Mes
     // The shore has no side banks to end under.
     let (run, start, inset) = (2.0 * (EDGE + if i == 0 { 9.0 } else { 3.6 }), i as f64 * 17.0, 0.22);
     let turned = DMat4::from_translation(dvec3(-run / 2.0, 0.0, depth - (ROW + 0.12) / 2.0)) * DMat4::from_rotation_y(PI / 2.0) * DMat4::from_translation(dvec3(0.0, 0.0, -start));
-    let look = Strip { start, seed: 90, lumps: 0.05, size: 0.45, spacing: if i == 0 { 0.08 } else { 0.04 }, ..Strip::default() };
+    let look = Strip { start, seed: 90, lumps: 0.05, size: 0.45, spacing: if i == 0 { 0.12 } else { 0.08 }, ..Strip::default() };
     let top: Vec<_> = rounded_profile(depth - 2.0 * inset, 0.05, 0.04, 4).iter().map(|[x, y]| [x + inset, y + 0.255]).collect();
     [
         mesh(strip(&rounded_profile(depth, 0.27, 0.15, 8), run, look).transform(turned), mud.clone(), true, true),
@@ -336,6 +336,7 @@ fn build(s: &mut Scene) -> Live {
 
     Live::default().play(move |s, dt| {
         let demo = !s.input.live;
+        let was_paused = paused;
         if !demo && !std::mem::replace(&mut opened, true) {
             best = keep::load(BEST).and_then(|b| b.trim().parse().ok()).unwrap_or(0);
             muted = keep::load(MUTED).is_some_and(|m| m.trim() == "1");
@@ -393,7 +394,9 @@ fn build(s: &mut Scene) -> Live {
         }
 
         // From here on it is a film: things only move from one frame to the next.
-        if (!paused && clock.tick(dt)) || first {
+        let moves = (!paused && clock.tick(dt)) || first;
+        s.unchanged = !moves && paused == was_paused;
+        if moves {
             first = false;
             if demo && matches!(game.state, State::Over(_, at) if clock.t - at > 1.6) {
                 dawn += clock.t;

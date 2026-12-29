@@ -233,6 +233,9 @@ pub struct Scene {
     /// The backdrop and the mat: everything that is the set and not the subject.
     pub set: Id,
     pub backdrop: Id,
+    /// A game sets this when nothing has moved since its last call. The picture then stays, which spares phones most of
+    /// their work. It is false again at every call.
+    pub unchanged: bool,
     /// Keys, mouse and fingers, for games.
     pub input: crate::input::Input,
     pub(crate) speaker: crate::sound::Speaker,
@@ -277,6 +280,7 @@ impl Scene {
             fog: None,
             set: ROOT,
             backdrop: ROOT,
+            unchanged: false,
             input: Default::default(),
             speaker: Default::default(),
             free: vec![],
