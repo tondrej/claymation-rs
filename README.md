@@ -1,5 +1,7 @@
 # claymation, in Rust
 
+![A clay turtle in a party hat waves beside its birthday cake](gallery/turtle-party.webp)
+
 Stop-motion clay as code: shapes are sculpted from soft distance functions, dressed in a plasticine material that keeps
 finger marks and trembles from frame to frame, lit like a tabletop set and shot through a macro lens. One program, no
 Node.js, no three.js, no browser.
@@ -33,7 +35,7 @@ A scene is a Rust function that puts clay on the table and returns what moves. `
 cargo run --release --example my_scene -- --play
 ```
 
-`examples/turtle_party.rs` is a fuller one, with a face, a wave and layers of depth.
+`examples/turtle_party.rs`, the film at the top of this page, is a fuller one, with a face, a wave and layers of depth.
 
 A program of your own calls `cli::main(&[MY_FILM])` and has every option above. The films in `src/scenes/` show the
 rest: letters and logos, painted pieces, copies, hops, seas and critters are in `kit`, `text` and `critter`.
