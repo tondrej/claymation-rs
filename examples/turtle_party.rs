@@ -26,7 +26,7 @@ fn build(s: &mut Scene) -> Live {
         [v, v, v * 0.96]
     });
     let lawn = s.mesh(ROOT, mesh(lawn, m().scale(2.2).detail(1.3).prints(0.3).shine(0.15).vertex_colors(true).color(0xa3c466), false, true));
-    s[lawn].at(0.0, 0.004, 0.0);
+    s[lawn].at(0.0, 0.012, 0.0); // clear of the paper, which trembles too
     let dome = Arc::new(Geometry::sphere_part(1.0, 48, 24, PI / 2.0));
     for (x, z, r, h, c) in [(-4.5, -6.6, 4.6, 1.5, 0xa9c6a6), (3.8, -7.0, 5.2, 1.8, 0xa9c6a6), (0.4, -5.4, 3.6, 0.8, 0xb7cf8a)] {
         let hill = s.mesh(ROOT, mesh(dome.clone(), m().scale(1.2).shine(0.1).wax(0.5).color(c), false, false));

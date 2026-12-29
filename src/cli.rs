@@ -55,8 +55,12 @@ const MAY: [&str; 2] = ["still", "sheet"];
 const SIZES: [(&str, (u32, u32)); 7] =
     [("hd", (1280, 720)), ("fullhd", (1920, 1080)), ("4k", (3840, 2160)), ("square", (1080, 1080)), ("post", (1080, 1350)), ("reel", (1080, 1920)), ("small", (640, 360))];
 
-/// Run the command over the films you give it. A program of your own can call this with its own films.
+/// Run the command over the films you give it. A program of your own can call this with its own films. In a browser
+/// there is no command: the first film plays on the page, or the one the address names (`?film=bunny`).
 pub fn main(films: &[Film]) -> ExitCode {
+    #[cfg(target_arch = "wasm32")]
+    return crate::player::on_page(films);
+    #[cfg(not(target_arch = "wasm32"))]
     match run(films, std::env::args().skip(1).collect()) {
         Ok(code) => code,
         Err(e) => {

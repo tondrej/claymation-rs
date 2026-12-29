@@ -1,7 +1,7 @@
 //! Drawing: the key lamp's shadow map, the set, then the lens. Runs on whatever wgpu finds (Vulkan, Metal, D3D12, GL).
 
 use crate::geometry::Geometry;
-use crate::scene::{Look, Material, Scene, look_at};
+use crate::scene::{Look, Material, Scene, hex, look_at};
 use bytemuck::{Pod, Zeroable};
 use glam::{DMat3, DMat4, DVec3};
 use std::collections::HashMap;
@@ -44,6 +44,8 @@ struct FrameU {
     up: [f32; 4],
     sky: [f32; 4],
     ground: [f32; 4],
+    fog: [f32; 4],
+    fog_from: [f32; 4],
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -94,6 +96,7 @@ struct Targets {
 }
 
 pub struct Gpu {
+    pub adapter: wgpu::Adapter,
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub name: String,
@@ -146,29 +149,33 @@ fn texture(binding: u32, sample_type: wgpu::TextureSampleType) -> wgpu::BindGrou
     let ty = wgpu::BindingType::Texture { sample_type, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false };
     wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, ty, count: None }
 }
+fn sampler(binding: u32, kind: wgpu::SamplerBindingType) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(kind), count: None }
+}
 
 impl Gpu {
     pub fn new() -> Result<Self, String> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-        Self::on(&instance, None)
+        pollster::block_on(Self::on(&instance, None))
     }
     /// Pick a device, one that can show on `surface` if there is one.
-    pub fn on(instance: &wgpu::Instance, surface: Option<&wgpu::Surface>) -> Result<Self, String> {
+    pub async fn on(instance: &wgpu::Instance, surface: Option<&wgpu::Surface<'_>>) -> Result<Self, String> {
         let options = wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: surface, ..Default::default() };
-        let adapter = pollster::block_on(instance.request_adapter(&options)).map_err(|e| format!("no graphics device to draw with: {e}"))?;
+        let adapter = instance.request_adapter(&options).await.map_err(|e| format!("no graphics device to draw with: {e}"))?;
         let info = adapter.get_info();
-        let limits = wgpu::Limits { max_texture_dimension_2d: adapter.limits().max_texture_dimension_2d, max_buffer_size: adapter.limits().max_buffer_size, ..Default::default() };
+        // WebGL allows less, and clay needs no more.
+        let base = if cfg!(all(target_arch = "wasm32", not(feature = "webgpu"))) { wgpu::Limits::downlevel_webgl2_defaults() } else { wgpu::Limits::default() };
+        let limits = wgpu::Limits { max_texture_dimension_2d: adapter.limits().max_texture_dimension_2d, max_buffer_size: adapter.limits().max_buffer_size, ..base };
         let want = wgpu::DeviceDescriptor { required_limits: limits.using_resolution(adapter.limits()), ..Default::default() };
-        let (device, queue) = pollster::block_on(adapter.request_device(&want)).map_err(|e| format!("{} will not open: {e}", info.name))?;
+        let (device, queue) = adapter.request_device(&want).await.map_err(|e| format!("{} will not open: {e}", info.name))?;
 
         use wgpu::ShaderStages as S;
         let group = |entries: &[wgpu::BindGroupLayoutEntry]| device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries });
-        let frame_layout = group(&[uniform(0, S::VERTEX_FRAGMENT, false), texture(1, wgpu::TextureSampleType::Depth)]);
+        let frame_layout = group(&[uniform(0, S::VERTEX_FRAGMENT, false), texture(1, wgpu::TextureSampleType::Float { filterable: false }), sampler(2, wgpu::SamplerBindingType::NonFiltering)]);
         let frame_only = group(&[uniform(0, S::VERTEX_FRAGMENT, false)]);
         let object_layout = group(&[uniform(0, S::VERTEX_FRAGMENT, true)]);
         let filtered = wgpu::TextureSampleType::Float { filterable: true };
-        let sampling = wgpu::BindGroupLayoutEntry { binding: 1, visibility: S::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None };
-        let lens_bind = group(&[texture(0, filtered), sampling, uniform(2, S::FRAGMENT, false)]);
+        let lens_bind = group(&[texture(0, filtered), sampler(1, wgpu::SamplerBindingType::Filtering), uniform(2, S::FRAGMENT, false)]);
         let layout = |groups: &[Option<&wgpu::BindGroupLayout>]| device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: groups, immediate_size: 0 });
 
         let frame_buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -191,9 +198,11 @@ impl Gpu {
             })
             .create_view(&Default::default());
         let whole = wgpu::BindGroupEntry { binding: 0, resource: frame_buf.as_entire_binding() };
+        let nearest = device.create_sampler(&wgpu::SamplerDescriptor::default());
         let map = wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&shadow) };
         let bind = |layout, entries: &[wgpu::BindGroupEntry]| device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries });
         Ok(Gpu {
+            adapter,
             name: format!("{} ({:?})", info.name, info.backend),
             clay: device.create_shader_module(wgpu::include_wgsl!("clay.wgsl")),
             clay_layout: layout(&[Some(&frame_layout), Some(&object_layout)]),
@@ -203,7 +212,7 @@ impl Gpu {
             lens_layout: layout(&[Some(&lens_bind)]),
             lens_pipes: HashMap::new(),
             sampler: device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() }),
-            frame_bind: bind(&frame_layout, &[whole.clone(), map]),
+            frame_bind: bind(&frame_layout, &[whole.clone(), map, wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&nearest) }]),
             frame_bind_plain: bind(&frame_only, &[whole]),
             lens_bind,
             frame_buf,
@@ -338,7 +347,7 @@ impl Gpu {
         let onto = DMat4::from_cols_array(&[1.0 / ss, 0.0, 0.0, 0.0, 0.0, 1.0 / ss, 0.0, 0.0, 0.0, 0.0, 1.0 / (near - far), 0.0, 0.0, 0.0, near / (near - far), 1.0]);
         let frame = FrameU {
             proj: m4(cam.projection()),
-            light: m4(onto * look_at(l.key_pos, DVec3::ZERO)),
+            light: m4(onto * look_at(l.key_pos, DVec3::ZERO) * DMat4::from_translation(-l.at)),
             key_dir: f4(toward(l.key_pos), SHADOW as f64),
             key: f4(l.key, l.shadow_bias),
             rim_dir: f4(toward(l.rim_pos), l.shadow_normal_bias),
@@ -346,6 +355,8 @@ impl Gpu {
             up: f4(toward(DVec3::Y), shot.frame.rem_euclid(997) as f64),
             sky: f4(l.sky, l.lamp[0]),
             ground: f4(l.ground, l.lamp[1]),
+            fog: scene.fog.map_or([0.0; 4], |f| f4(hex(f.color), 1.0)),
+            fog_from: scene.fog.map_or([0.0; 4], |f| f4([f.near, f.far, 0.0], 0.0)),
         };
         self.queue.write_buffer(&self.frame_buf, 0, bytemuck::bytes_of(&frame));
 
@@ -431,7 +442,11 @@ impl Gpu {
         }
         let t = self.targets.as_ref().unwrap();
         {
-            let background = if shot.clear { wgpu::Color::TRANSPARENT } else { wgpu::Color::BLACK };
+            let background = match scene.fog.map(|f| hex(f.color)) {
+                _ if shot.clear => wgpu::Color::TRANSPARENT,
+                Some([r, g, b]) => wgpu::Color { r, g, b, a: 1.0 },
+                None => wgpu::Color::BLACK,
+            };
             let color = wgpu::RenderPassColorAttachment { view: &t.color, depth_slice: None, resolve_target: Some(&t.a), ops: wgpu::Operations { load: wgpu::LoadOp::Clear(background), store: wgpu::StoreOp::Discard } };
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("set"), color_attachments: &[Some(color)], depth_stencil_attachment: Some(clear_depth(&t.depth)), ..Default::default() });
             pass.set_bind_group(0, &self.frame_bind, &[]);

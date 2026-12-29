@@ -1,0 +1,2 @@
+[alias]
+web = "run --release --package claymation-web --"

@@ -1,0 +1,10 @@
+[package]
+name = "claymation-web"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Builds a scene of claymation into a folder a browser can open."
+publish = false
+
+[dependencies]
+wasm-bindgen-cli-support = "0.2"

@@ -14,6 +14,12 @@ path = "src/lib.rs"
 name = "claymation"
 path = "src/main.rs"
 
+[features]
+# What a web page draws with. `cargo web` builds one version with each, and the page picks.
+default = ["webgpu"]
+webgpu = ["wgpu/webgpu"]
+webgl = ["wgpu/webgl"]
+
 [dependencies]
 bytemuck = { version = "1.25", features = ["derive"] }
 glam = "0.34"
@@ -21,11 +27,36 @@ png = "0.18"
 pollster = "1"
 rayon = "1.12"
 serde_json = "1"
-wgpu = "31"
+web-time = "1.1"
 winit = "0.30"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wgpu = "31"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "AudioBuffer", "AudioBufferSourceNode", "AudioContext", "AudioContextState", "AudioDestinationNode", "AudioNode",
+    "console", "Document", "Element", "HtmlCanvasElement", "HtmlElement", "Location", "Storage", "Window",
+] }
+wgpu = { version = "31", default-features = false, features = ["std", "wgsl"] }
+
+# Sound. On Linux this would need ALSA's headers to build, so a window there is silent; a browser is not.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+cpal = "0.18"
+
+[workspace]
+members = ["tools/web"]
 
 [profile.release]
 debug = false
 
 [profile.dev]
 opt-level = 2
+
+# What `cargo web` builds with: small, because people wait for it to arrive.
+[profile.web]
+inherits = "release"
+lto = true
+codegen-units = 1
+panic = "abort"

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TITLE</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #efe3d0; }
+  #clay { display: block; width: 100%; height: 100%; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #note { position: fixed; inset: 0; display: grid; place-items: center; padding: 2em; text-align: center; pointer-events: none;
+    font: 600 1.15rem/1.5 ui-rounded, system-ui, sans-serif; color: #6b5442; }
+  #note[hidden] { display: none; }
+</style>
+<canvas id="clay" tabindex="0" aria-label="TITLE"></canvas>
+<div id="note" role="status">Rolling out the clay&hellip;</div>
+<script type="module">
+  const say = text => { const n = document.getElementById("note"); n.textContent = text; n.hidden = false; };
+  // WebGPU if the browser has it and a graphics device to go with it, or else WebGL 2. Add ?webgl to try the second.
+  const webgpu = async () => {
+    try { return !new URLSearchParams(location.search).has("webgl") && !!(await navigator.gpu?.requestAdapter()); }
+    catch { return false; }
+  };
+  const start = async name => {
+    const { default: run } = await import(`./${name}.js`);
+    await run({ module_or_path: new URL(`./${name}_bg.wasm`, import.meta.url) });
+  };
+  try {
+    if (await webgpu()) await start("game");
+    else if (document.createElement("canvas").getContext("webgl2")) await start("fallback");
+    else say("This needs a browser with WebGPU or WebGL 2, and graphics acceleration switched on.");
+  } catch (e) {
+    console.error(e);
+    say("This could not start. The browser's console says why.");
+  }
+</script>
+</html>

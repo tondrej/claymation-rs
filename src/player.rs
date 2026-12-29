@@ -1,24 +1,31 @@
-//! A window that plays a film live.
+//! Plays a film or a game live, in a window or on a web page.
 
 use crate::gpu::Gpu;
 use crate::stage::{Film, Meta, Stage};
 use glam::{DVec2, DVec3};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalSize, PhysicalSize};
-use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+#[cfg(not(target_arch = "wasm32"))]
+use winit::dpi::LogicalSize;
+use winit::dpi::{PhysicalPosition, PhysicalSize};
+use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 pub const KEYS: &str = "Space pauses, the arrows step a frame, drag to look round, scroll to come closer, R to go back, S saves a picture, Esc closes";
 
+/// A picture this size, once the graphics device has answered. A browser only does so later.
+type Opened = Result<View, String>;
+
 struct Player {
     film: Film,
     meta: Meta,
     save: PathBuf,
+    door: EventLoopProxy<Opened>,
+    asked: bool,
     view: Option<View>,
     failed: Option<String>,
 }
@@ -30,6 +37,11 @@ struct View {
     stage: Stage,
     playing: bool,
     last: Instant,
+    /// How many pictures the page has shown, up to the few that matter.
+    #[cfg(target_arch = "wasm32")]
+    shown: u32,
+    /// When to draw again if the screen would not take the last picture.
+    again: Option<Instant>,
     pointer: DVec2,
     dragging: bool,
     /// How far the viewer has gone round, up and closer.
@@ -37,58 +49,202 @@ struct View {
 }
 
 /// Play a film in a window until it is closed. `save` is where pictures go, without an ending.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn play(film: &Film, meta: Meta, save: &Path) -> Result<(), String> {
-    let events = EventLoop::new().map_err(|e| e.to_string())?;
-    let mut player = Player { film: *film, meta, save: save.into(), view: None, failed: None };
+    let events = EventLoop::with_user_event().build().map_err(|e| e.to_string())?;
+    let mut player = Player::new(film, meta, save, events.create_proxy());
     events.run_app(&mut player).map_err(|e| e.to_string())?;
     player.failed.map_or(Ok(()), Err)
 }
 
+/// Play on the web page we are in: the film its address names, or the first.
+#[cfg(target_arch = "wasm32")]
+pub fn on_page(films: &[Film]) -> std::process::ExitCode {
+    use winit::platform::web::EventLoopExtWebSys;
+    std::panic::set_hook(Box::new(|p| page::fail(&p.to_string())));
+    let wanted = page::film();
+    let film = wanted.as_deref().and_then(|w| films.iter().find(|f| f.name == w)).or(films.first());
+    match (film, EventLoop::with_user_event().build()) {
+        (Some(film), Ok(events)) => {
+            let player = Player::new(film, (film.meta)(), Path::new(""), events.create_proxy());
+            events.spawn_app(player);
+        }
+        (None, _) => page::fail("there is no film to play"),
+        (_, Err(e)) => page::fail(&e.to_string()),
+    }
+    std::process::ExitCode::SUCCESS
+}
+#[cfg(target_arch = "wasm32")]
+pub fn play(_: &Film, _: Meta, _: &Path) -> Result<(), String> {
+    Err("a page plays by itself".into())
+}
+
+/// The page round the canvas. It has a canvas called "clay", and a "note" to read while the clay is being made.
+#[cfg(target_arch = "wasm32")]
+mod page {
+    use web_sys::wasm_bindgen::JsCast;
+    fn find(id: &str) -> Option<web_sys::Element> {
+        web_sys::window()?.document()?.get_element_by_id(id)
+    }
+    pub fn canvas() -> Option<web_sys::HtmlCanvasElement> {
+        find("clay")?.dyn_into().ok()
+    }
+    pub fn film() -> Option<String> {
+        let search = web_sys::window()?.location().search().ok()?;
+        search.trim_start_matches('?').split('&').find_map(|p| p.strip_prefix("film=")).map(String::from)
+    }
+    pub fn ready() {
+        if let Some(n) = find("note") {
+            let _ = n.set_attribute("hidden", ""); // still there to say what went wrong later
+        }
+    }
+    pub fn focus() {
+        if let Some(c) = canvas() {
+            let _ = c.focus(); // so that keys work before the first click
+        }
+    }
+    pub fn fail(why: &str) {
+        web_sys::console::error_1(&why.into());
+        if let Some(n) = find("note") {
+            n.set_text_content(Some(&format!("This stopped working: {why}")));
+            let _ = n.remove_attribute("hidden");
+        }
+    }
+}
+
+/// The largest picture drawn for a page, in pixels. Phones have screens finer than clay needs.
+#[cfg(target_arch = "wasm32")]
+const MOST: f64 = 1920.0 * 1080.0;
+
+/// How large to draw for a window of this size.
+fn drawn(s: PhysicalSize<u32>, limit: u32) -> (u32, u32) {
+    let (w, h) = (s.width.max(1) as f64, s.height.max(1) as f64);
+    #[cfg(target_arch = "wasm32")]
+    let k = (MOST / (w * h)).sqrt().min(1.0);
+    #[cfg(not(target_arch = "wasm32"))]
+    let k = 1.0;
+    let k = f64::min(k, limit as f64 / w.max(h));
+    (((w * k) as u32).max(1), ((h * k) as u32).max(1))
+}
+
 impl Player {
-    fn open(&self, events: &ActiveEventLoop) -> Result<View, String> {
+    fn new(film: &Film, meta: Meta, save: &Path, door: EventLoopProxy<Opened>) -> Self {
+        Player { film: *film, meta, save: save.into(), door, asked: false, view: None, failed: None }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn window(&self, events: &ActiveEventLoop) -> Result<(Arc<Window>, wgpu::Instance), String> {
         // As large as the film, but no larger than most of the screen.
         let (w, h) = (self.meta.size.0 as f64, self.meta.size.1 as f64);
         let screen = events.primary_monitor().or_else(|| events.available_monitors().next()).map(|m| m.size().to_logical::<f64>(m.scale_factor()));
         let k = screen.map_or(1.0, |s| (s.width * 0.85 / w).min(s.height * 0.8 / h)).min(1.0);
         let look = Window::default_attributes().with_title(format!("{} - claymation", self.film.name)).with_inner_size(LogicalSize::new(w * k, h * k));
         let window = Arc::new(events.create_window(look).map_err(|e| e.to_string())?);
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(events.owned_display_handle())));
+        Ok((window, wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(events.owned_display_handle())))))
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn window(&self, events: &ActiveEventLoop) -> Result<(Arc<Window>, wgpu::Instance), String> {
+        use winit::platform::web::WindowAttributesExtWebSys;
+        let canvas = page::canvas();
+        // A page without the canvas gets one at its end.
+        let look = Window::default_attributes().with_append(canvas.is_none()).with_canvas(canvas);
+        let window = Arc::new(events.create_window(look).map_err(|e| e.to_string())?);
+        Ok((window, wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle())))
+    }
+    fn start(&mut self, opened: Opened, events: &ActiveEventLoop) {
+        match opened {
+            Ok(v) => {
+                #[cfg(target_arch = "wasm32")]
+                page::focus();
+                #[cfg(not(target_arch = "wasm32"))]
+                println!("{}", if v.stage.is_game() { "Esc closes" } else { KEYS });
+                v.window.request_redraw();
+                self.view = Some(v);
+            }
+            Err(e) => {
+                #[cfg(target_arch = "wasm32")]
+                page::fail(&e);
+                self.failed = Some(e);
+                events.exit();
+            }
+        }
+    }
+}
+
+impl View {
+    async fn open(window: Arc<Window>, instance: wgpu::Instance, film: Film, meta: Meta) -> Opened {
         let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
-        let gpu = Gpu::on(&instance, Some(&surface))?;
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: Some(&surface), ..Default::default() })).map_err(|e| e.to_string())?;
-        let can = surface.get_capabilities(&adapter);
+        let gpu = Gpu::on(&instance, Some(&surface)).await?;
+        let can = surface.get_capabilities(&gpu.adapter);
         // The lens writes finished sRGB values itself, so the window must not encode them again.
         let plain = [wgpu::TextureFormat::Bgra8Unorm, wgpu::TextureFormat::Rgba8Unorm];
         let format = *can.formats.iter().find(|f| plain.contains(f)).ok_or("this screen takes no plain 8-bit pictures")?;
-        let PhysicalSize { width, height } = window.inner_size();
+        let (width, height) = drawn(window.inner_size(), gpu.max_size());
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
             color_space: wgpu::SurfaceColorSpace::Auto,
-            width: width.max(1),
-            height: height.max(1),
+            width,
+            height,
             present_mode: wgpu::PresentMode::AutoVsync,
             desired_maximum_frame_latency: 2,
             alpha_mode: can.alpha_modes.first().copied().unwrap_or(wgpu::CompositeAlphaMode::Auto),
             view_formats: vec![],
         };
         surface.configure(&gpu.device, &config);
-        let mut stage = Stage::new(&self.film, self.meta.clone(), config.width as f64 / config.height as f64)?;
+        let mut stage = Stage::new(&film, meta, width as f64 / height as f64)?;
+        stage.scene.input.live = true;
         stage.pose(0.0);
-        Ok(View { window, surface, config, gpu, stage, playing: true, last: Instant::now(), pointer: DVec2::ZERO, dragging: false, orbit: DVec3::ZERO })
+        Ok(View { window, surface, config, gpu, stage, playing: true, last: Instant::now(), #[cfg(target_arch = "wasm32")] shown: 0, again: None, pointer: DVec2::ZERO, dragging: false, orbit: DVec3::ZERO })
     }
-}
-
-impl View {
-    fn draw(&mut self) {
+    /// A place in the window as the game sees it.
+    fn place(&self, p: PhysicalPosition<f64>) -> DVec2 {
+        let s = self.window.inner_size();
+        DVec2::new(p.x / s.width.max(1) as f64 * 2.0 - 1.0, 1.0 - p.y / s.height.max(1) as f64 * 2.0)
+    }
+    /// Seconds since this was last asked.
+    fn passed(&mut self) -> f64 {
+        let now = Instant::now();
+        // After a nap (a dragged window, a closed lid) carry on from where it was rather than race to catch up.
+        (now - std::mem::replace(&mut self.last, now)).as_secs_f64().min(0.25)
+    }
+    /// A game moves with every picture the screen shows, so each one asks for the next.
+    fn play(&mut self) {
+        let dt = self.passed();
+        self.stage.step(dt);
+        if self.draw() {
+            self.window.request_redraw();
+        } else {
+            self.again = Some(self.last + Duration::from_millis(50)); // hidden, perhaps: no hurry
+        }
+    }
+    /// What a game is told of. The rest is for the window.
+    fn control(&mut self, event: &WindowEvent) {
+        let at = match event {
+            WindowEvent::CursorMoved { position, .. } => self.place(*position),
+            WindowEvent::Touch(t) => self.place(t.location),
+            _ => DVec2::ZERO,
+        };
+        let input = &mut self.stage.scene.input;
+        match event {
+            WindowEvent::KeyboardInput { event: KeyEvent { physical_key: PhysicalKey::Code(k), state, repeat: false, .. }, .. } => input.key(*k, *state == ElementState::Pressed),
+            WindowEvent::CursorMoved { .. } => input.point(at),
+            WindowEvent::MouseInput { button: MouseButton::Left, state, .. } => input.button(*state == ElementState::Pressed),
+            WindowEvent::MouseWheel { delta, .. } => input.wheel += lines(delta),
+            WindowEvent::Touch(t) => input.finger(t.id, matches!(t.phase, TouchPhase::Started | TouchPhase::Moved).then_some(at)),
+            WindowEvent::Focused(false) => input.let_go(),
+            _ => {}
+        }
+    }
+    /// False if the screen would not take it.
+    fn draw(&mut self) -> bool {
         use wgpu::CurrentSurfaceTexture as Now;
         let tex = match self.surface.get_current_texture() {
             Now::Success(t) | Now::Suboptimal(t) => t,
-            Now::Timeout | Now::Occluded => return, // the next frame of the film asks again
+            Now::Timeout | Now::Occluded => return false, // the next frame of the film asks again
             Now::Outdated | Now::Lost | Now::Validation => {
                 self.surface.configure(&self.gpu.device, &self.config);
                 self.window.request_redraw();
-                return;
+                return false;
             }
         };
         let still = self.look();
@@ -97,6 +253,15 @@ impl View {
         self.stage.scene.camera.pos = still;
         self.window.pre_present_notify();
         self.gpu.queue.present(tex);
+        // On a first visit the browser takes a while over the shaders, and shows nothing until it is through them.
+        #[cfg(target_arch = "wasm32")]
+        if self.shown < 6 {
+            self.shown += 1;
+            if self.shown == 6 {
+                page::ready();
+            }
+        }
+        true
     }
     /// Move the camera to where the viewer has gone. Returns where the scene had put it.
     fn look(&mut self) -> DVec3 {
@@ -129,6 +294,14 @@ impl View {
     }
 }
 
+/// How far the wheel turned.
+fn lines(delta: &MouseScrollDelta) -> f64 {
+    match delta {
+        MouseScrollDelta::LineDelta(_, y) => *y as f64,
+        MouseScrollDelta::PixelDelta(p) => p.y / 60.0,
+    }
+}
+
 /// Which key it was. A letter tapped while the window was busy can arrive without its name: then go by its place.
 fn known(e: &KeyEvent) -> Key<&str> {
     match (e.logical_key.as_ref(), e.physical_key) {
@@ -138,50 +311,63 @@ fn known(e: &KeyEvent) -> Key<&str> {
     }
 }
 
-impl ApplicationHandler for Player {
+impl ApplicationHandler<Opened> for Player {
     fn resumed(&mut self, events: &ActiveEventLoop) {
-        if self.view.is_some() {
+        if std::mem::replace(&mut self.asked, true) {
             return;
         }
-        match self.open(events) {
-            Ok(v) => {
-                println!("{KEYS}");
-                v.window.request_redraw();
-                self.view = Some(v);
+        let (film, meta, door) = (self.film, self.meta.clone(), self.door.clone());
+        match self.window(events) {
+            Ok((window, instance)) => {
+                let open = async move { drop(door.send_event(View::open(window, instance, film, meta).await)) };
+                #[cfg(target_arch = "wasm32")]
+                wasm_bindgen_futures::spawn_local(open);
+                #[cfg(not(target_arch = "wasm32"))]
+                pollster::block_on(open);
             }
-            Err(e) => {
-                self.failed = Some(e);
-                events.exit();
-            }
+            Err(e) => self.start(Err(e), events),
         }
+    }
+    fn user_event(&mut self, events: &ActiveEventLoop, opened: Opened) {
+        self.start(opened, events);
     }
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
         let Some(v) = &mut self.view else { return };
-        let now = Instant::now();
-        // After a nap (a dragged window, a closed lid) carry on from where it was rather than race to catch up.
-        let dt = (now - v.last).as_secs_f64().min(0.25);
-        v.last = now;
+        if v.stage.is_game() {
+            if v.again.is_some_and(|t| Instant::now() >= t) {
+                v.again = None;
+                v.window.request_redraw();
+            }
+            return events.set_control_flow(v.again.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+        }
+        let dt = v.passed();
         if !v.playing {
             return events.set_control_flow(ControlFlow::Wait);
         }
         if v.stage.step(dt) {
             v.window.request_redraw();
         }
-        events.set_control_flow(ControlFlow::WaitUntil(now + Duration::from_millis(8)));
+        events.set_control_flow(ControlFlow::WaitUntil(v.last + Duration::from_millis(8)));
     }
     fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let Some(v) = &mut self.view else { return };
+        let game = v.stage.is_game();
+        if game {
+            v.control(&event);
+        }
         match event {
             WindowEvent::CloseRequested => events.exit(),
-            WindowEvent::RedrawRequested => v.draw(),
+            WindowEvent::RedrawRequested if game => v.play(),
+            WindowEvent::RedrawRequested => drop(v.draw()),
             WindowEvent::Resized(s) if s.width > 0 && s.height > 0 => {
-                (v.config.width, v.config.height) = (s.width, s.height);
+                (v.config.width, v.config.height) = drawn(s, v.gpu.max_size());
                 v.surface.configure(&v.gpu.device, &v.config);
                 v.stage.resize(s.width as f64 / s.height as f64);
                 v.window.request_redraw();
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => match known(&event) {
-                Key::Named(NamedKey::Escape) => events.exit(),
+                Key::Named(NamedKey::Escape) if cfg!(not(target_arch = "wasm32")) => events.exit(),
+                _ if game => {}
                 Key::Named(NamedKey::Space) if !event.repeat => {
                     v.playing = !v.playing;
                     v.last = Instant::now();
@@ -192,7 +378,7 @@ impl ApplicationHandler for Player {
                     v.orbit = DVec3::ZERO;
                     v.window.request_redraw();
                 }
-                Key::Character("s" | "S") if !event.repeat => {
+                Key::Character("s" | "S") if !event.repeat && cfg!(not(target_arch = "wasm32")) => {
                     // Never over an earlier one.
                     let name = |k: usize| self.save.with_file_name(format!("{}-{k}.png", self.save.file_name().unwrap_or_default().to_string_lossy()));
                     let to = (1..).map(name).find(|p| !p.exists()).expect("there is always another number");
@@ -203,6 +389,7 @@ impl ApplicationHandler for Player {
                 }
                 _ => {}
             },
+            _ if game => {}
             WindowEvent::MouseInput { button: MouseButton::Left, state, .. } => v.dragging = state == ElementState::Pressed,
             WindowEvent::CursorMoved { position, .. } => {
                 let p = DVec2::new(position.x, position.y);
@@ -215,11 +402,7 @@ impl ApplicationHandler for Player {
                 v.pointer = p;
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                let lines = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => y as f64,
-                    MouseScrollDelta::PixelDelta(p) => p.y / 60.0,
-                };
-                v.orbit.z = (v.orbit.z - lines * 0.08).clamp(-1.2, 0.8);
+                v.orbit.z = (v.orbit.z - lines(&delta) * 0.08).clamp(-1.2, 0.8);
                 v.window.request_redraw();
             }
             _ => {}

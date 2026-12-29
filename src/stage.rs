@@ -27,12 +27,14 @@ impl Default for Meta {
 }
 
 type Update = Box<dyn FnMut(&mut Scene, f64, i64)>;
+type Play = Box<dyn FnMut(&mut Scene, f64)>;
 type Resize = Box<dyn FnMut(&mut Scene, f64)>;
 
 /// What a scene does once it is built.
 #[derive(Default)]
 pub struct Live {
     update: Option<Update>,
+    play: Option<Play>,
     resize: Option<Resize>,
     /// Things that run off the edge of the picture (a sea, a river bank) and belong to the backdrop: left out with it.
     pub bleeds: Vec<Id>,
@@ -41,6 +43,13 @@ impl Live {
     /// Pose the scene at a time in seconds, given the number of the frame.
     pub fn update(mut self, f: impl FnMut(&mut Scene, f64, i64) + 'static) -> Self {
         self.update = Some(Box::new(f));
+        self
+    }
+    /// Make a game of it: called for every picture the screen shows, with the seconds since the last one (never more
+    /// than a tenth). Read the controls from [`Scene::input`] here. The clay still trembles at the film's own pace.
+    /// A game never loops, and gets the keys that would pause or step a film.
+    pub fn play(mut self, f: impl FnMut(&mut Scene, f64) + 'static) -> Self {
+        self.play = Some(Box::new(f));
         self
     }
     /// Reframe for a shape of screen (width over height). Called once before the first frame, too.
@@ -77,8 +86,25 @@ impl Stage {
         clay_set(&mut scene, &meta.set, meta.light)?;
         let live = (film.build)(&mut scene);
         let mut s = Stage { clock: Clock::new(meta.fps), meta, scene, live, clear: false };
+        s.meta.looped &= !s.is_game();
         s.resize(aspect);
         Ok(s)
+    }
+    /// Whether someone plays it, rather than watches.
+    pub fn is_game(&self) -> bool {
+        self.live.play.is_some()
+    }
+    fn play(&mut self, dt: f64) {
+        if let Some(f) = &mut self.live.play {
+            self.scene.input.time += dt;
+            f(&mut self.scene, dt);
+            self.scene.input.seen();
+        }
+    }
+    /// The next frame of a film, or of a game nobody is playing.
+    fn advance(&mut self) {
+        self.play(if self.clock.frame == 0 { 0.0 } else { 1.0 / self.clock.fps });
+        self.update();
     }
     /// Leave out the set and whatever runs off the edge with it, for a see-through picture.
     pub fn clear(&mut self) {
@@ -117,16 +143,18 @@ impl Stage {
         if !self.meta.looped {
             for f in (self.clock.frame + 1).max(0)..(target * self.clock.fps).round() as i64 {
                 self.clock.set(f as f64 / self.clock.fps);
-                self.update();
+                self.advance();
             }
         }
         self.clock.set(target);
-        self.update();
+        self.advance();
     }
-    /// Let real time pass. True when a new frame has been posed.
+    /// Let real time pass. True when there is something new to draw.
     pub fn step(&mut self, dt: f64) -> bool {
+        let game = self.is_game();
+        self.play(dt.min(0.1));
         if !self.clock.tick(dt) {
-            return false;
+            return game;
         }
         let n = (self.meta.seconds * self.clock.fps).round() as i64;
         if self.meta.looped && n > 0 && self.clock.frame >= n {

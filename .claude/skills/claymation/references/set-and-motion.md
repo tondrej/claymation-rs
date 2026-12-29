@@ -37,7 +37,7 @@ A subject alone on paper is a product shot. Most scenes want three layers:
 - **Middle:** the subject, with the ground dressed round it.
 - **Back:** big simple shapes, **paler and bluer with distance**. Plain `Geometry` under clay is enough, since it will be blurred.
 
-Ground: `Geometry::sheet(30.0, 17.0, 80, 48).color_by(..)` with `m().vertex_colors(true).color(c)`, at y = 0.004, casting no shadow. Something small alive at the back (birds, smoke, a dragonfly) helps more than another prop.
+Ground: `Geometry::sheet(30.0, 17.0, 80, 48).color_by(..)` with `m().vertex_colors(true).color(c)`, at y = 0.012 (lower, and the trembling paper pokes through), casting no shadow. Something small alive at the back (birds, smoke, a dragonfly) helps more than another prop.
 
 ## Framing
 

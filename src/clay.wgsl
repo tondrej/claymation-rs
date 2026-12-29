@@ -11,6 +11,8 @@ struct Frame {
   up: vec4f,            // w: the boil's seed
   sky: vec4f,           // w: how fast a shadow spreads per unit of depth
   ground: vec4f,        // w: the widest it gets, both in shadow map widths
+  fog: vec4f,           // w: 1 if there is any
+  fog_from: vec4f,      // where it begins, where nothing else is left
 }
 struct Object {
   model: mat4x4f,
@@ -25,7 +27,8 @@ struct Object {
   more: vec4f,          // offset, glow strength, glow edge, has a rest shape
 }
 @group(0) @binding(0) var<uniform> fr: Frame;
-@group(0) @binding(1) var shadow_map: texture_depth_2d;
+@group(0) @binding(1) var shadow_map: texture_2d<f32>;   // depth, but as plain numbers through a sampler: WebGL can neither
+@group(0) @binding(2) var nearest: sampler;             // load from a depth texture nor read one that has no nearest-point sampler
 @group(1) @binding(0) var<uniform> ob: Object;
 
 override LOOK: u32 = 0u;          // 0 clay, 1 plain, 2 glow, 3 flat, 4 clay worked by hand
@@ -78,13 +81,13 @@ struct VOut {
 
 fn lamp_depth(texel: vec2i) -> f32 {
   let n = i32(fr.key_dir.w); let t = clamp(texel, vec2i(0), vec2i(n - 1));
-  return textureLoad(shadow_map, vec2i(t.x, n - 1 - t.y), 0);
+  return textureSampleLevel(shadow_map, nearest, (vec2f(f32(t.x), f32(n - 1 - t.y)) + 0.5) / fr.key_dir.w, 0.0).x;
 }
 fn lamp_at(uv: vec2f) -> f32 { return lamp_depth(vec2i(floor(uv * fr.key_dir.w))); }
 
 fn soft_edge(c: vec3f) -> f32 {
   let q = c.xy * fr.key_dir.w + 0.5; let f = fract(q); let b = vec2i(floor(q)) - 1;
-  var s: array<array<f32, 4>, 4>;
+  var s: array<vec4f, 4>;   // not an array of arrays, which WebGL lacks
   for (var y = 0; y < 4; y++) { for (var x = 0; x < 4; x++) { s[y][x] = step(c.z, lamp_depth(b + vec2i(x - 1, y - 1))); } }
   return (s[1][1] + s[1][2] + s[2][1] + s[2][2]
     + mix(s[1][0], s[1][3], f.x) + mix(s[2][0], s[2][3], f.x) + mix(s[0][1], s[3][1], f.y) + mix(s[0][2], s[3][2], f.y)
@@ -212,12 +215,18 @@ fn fuzz(l: vec3f, v: vec3f, n: vec3f, roughness: f32) -> f32 {
   let d = (2.0 + inv) * pow(max(1.0 - nh * nh, 0.0078125), inv * 0.5) / (2.0 * PI);
   return d * saturate(1.0 / (4.0 * (nl + nv - nl * nv)));
 }
+// How much of the fog's colour lies over something this far off.
+fn fogged(depth: f32) -> f32 {
+  if (fr.fog.w < 0.5) { return 0.0; }
+  return smoothstep(fr.fog_from.x, fr.fog_from.y, depth);
+}
 struct Lit { diffuse: vec3f, specular: vec3f, sheen: vec3f, coat: vec3f }
 
 @fragment fn fs(v: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   let to_eye = normalize(v.view);
-  if (LOOK == 3u) { return vec4f(ob.color.rgb * v.color, ob.color.a); }
-  if (LOOK == 2u) { return vec4f(ob.color.rgb * v.color * pow(abs(dot(normalize(v.normal), to_eye)), ob.more.z) * ob.more.y, 1.0); }
+  let fog = fogged(v.view.z);
+  if (LOOK == 3u) { return vec4f(mix(ob.color.rgb * v.color, fr.fog.rgb, fog), ob.color.a); }
+  if (LOOK == 2u) { return vec4f(ob.color.rgb * v.color * pow(abs(dot(normalize(v.normal), to_eye)), ob.more.z) * ob.more.y * (1.0 - fog), 1.0); }
 
   let is_clay = LOOK != 1u;
   var smooth_n = normalize(v.normal);
@@ -289,5 +298,5 @@ struct Lit { diffuse: vec3f, specular: vec3f, sheen: vec3f, coat: vec3f }
     let away = 1.0 - saturate(facing);
     out += wax * 0.10 * color * color * away * away * (0.4 + lum);
   }
-  return vec4f(out, ob.color.a);
+  return vec4f(mix(out, fr.fog.rgb, fog), ob.color.a);
 }
