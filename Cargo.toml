@@ -1,0 +1,31 @@
+[package]
+name = "claymation"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Stop-motion clay in Rust: sculpt plasticine from soft shapes, light it like a tabletop set, film it or export it. A port of fournarin/claymation without Node.js or three.js."
+default-run = "claymation"
+
+[lib]
+name = "claymation"
+path = "src/lib.rs"
+
+[[bin]]
+name = "claymation"
+path = "src/main.rs"
+
+[dependencies]
+bytemuck = { version = "1.25", features = ["derive"] }
+glam = "0.34"
+png = "0.18"
+pollster = "1"
+rayon = "1.12"
+serde_json = "1"
+wgpu = "31"
+winit = "0.30"
+
+[profile.release]
+debug = false
+
+[profile.dev]
+opt-level = 2
