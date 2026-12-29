@@ -147,6 +147,9 @@ fn texture(binding: u32, sample_type: wgpu::TextureSampleType) -> wgpu::BindGrou
     let ty = wgpu::BindingType::Texture { sample_type, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false };
     wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, ty, count: None }
 }
+fn sampler(binding: u32, kind: wgpu::SamplerBindingType) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(kind), count: None }
+}
 
 impl Gpu {
     pub fn new() -> Result<Self, String> {
@@ -158,18 +161,19 @@ impl Gpu {
         let options = wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: surface, ..Default::default() };
         let adapter = instance.request_adapter(&options).await.map_err(|e| format!("no graphics device to draw with: {e}"))?;
         let info = adapter.get_info();
-        let limits = wgpu::Limits { max_texture_dimension_2d: adapter.limits().max_texture_dimension_2d, max_buffer_size: adapter.limits().max_buffer_size, ..Default::default() };
+        // WebGL allows less, and clay needs no more.
+        let base = if cfg!(all(target_arch = "wasm32", not(feature = "webgpu"))) { wgpu::Limits::downlevel_webgl2_defaults() } else { wgpu::Limits::default() };
+        let limits = wgpu::Limits { max_texture_dimension_2d: adapter.limits().max_texture_dimension_2d, max_buffer_size: adapter.limits().max_buffer_size, ..base };
         let want = wgpu::DeviceDescriptor { required_limits: limits.using_resolution(adapter.limits()), ..Default::default() };
         let (device, queue) = adapter.request_device(&want).await.map_err(|e| format!("{} will not open: {e}", info.name))?;
 
         use wgpu::ShaderStages as S;
         let group = |entries: &[wgpu::BindGroupLayoutEntry]| device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries });
-        let frame_layout = group(&[uniform(0, S::VERTEX_FRAGMENT, false), texture(1, wgpu::TextureSampleType::Depth)]);
+        let frame_layout = group(&[uniform(0, S::VERTEX_FRAGMENT, false), texture(1, wgpu::TextureSampleType::Float { filterable: false }), sampler(2, wgpu::SamplerBindingType::NonFiltering)]);
         let frame_only = group(&[uniform(0, S::VERTEX_FRAGMENT, false)]);
         let object_layout = group(&[uniform(0, S::VERTEX_FRAGMENT, true)]);
         let filtered = wgpu::TextureSampleType::Float { filterable: true };
-        let sampling = wgpu::BindGroupLayoutEntry { binding: 1, visibility: S::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None };
-        let lens_bind = group(&[texture(0, filtered), sampling, uniform(2, S::FRAGMENT, false)]);
+        let lens_bind = group(&[texture(0, filtered), sampler(1, wgpu::SamplerBindingType::Filtering), uniform(2, S::FRAGMENT, false)]);
         let layout = |groups: &[Option<&wgpu::BindGroupLayout>]| device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: groups, immediate_size: 0 });
 
         let frame_buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -192,6 +196,7 @@ impl Gpu {
             })
             .create_view(&Default::default());
         let whole = wgpu::BindGroupEntry { binding: 0, resource: frame_buf.as_entire_binding() };
+        let nearest = device.create_sampler(&wgpu::SamplerDescriptor::default());
         let map = wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&shadow) };
         let bind = |layout, entries: &[wgpu::BindGroupEntry]| device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries });
         Ok(Gpu {
@@ -205,7 +210,7 @@ impl Gpu {
             lens_layout: layout(&[Some(&lens_bind)]),
             lens_pipes: HashMap::new(),
             sampler: device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() }),
-            frame_bind: bind(&frame_layout, &[whole.clone(), map]),
+            frame_bind: bind(&frame_layout, &[whole.clone(), map, wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&nearest) }]),
             frame_bind_plain: bind(&frame_only, &[whole]),
             lens_bind,
             frame_buf,

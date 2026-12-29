@@ -114,6 +114,6 @@ If the same fault survives three tries, stop, deliver, and tell the user what do
 
 ## What this kit cannot do
 
-Say so rather than work round it: sound, browsers without WebGPU, scenes loaded without compiling, extra lamps (point lights) inside a scene, and clay letters outside A–Z, 0–9 and common punctuation (use `logo()` with an SVG path).
+Say so rather than work round it: sound, browsers without WebGL 2, scenes loaded without compiling, extra lamps (point lights) inside a scene, and clay letters outside A–Z, 0–9 and common punctuation (use `logo()` with an SVG path).
 
 *The craft advice here is adapted from [fournarin/claymation](https://github.com/fournarin/claymation), MIT licence.*

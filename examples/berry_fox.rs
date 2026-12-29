@@ -36,7 +36,7 @@ fn build(s: &mut Scene) -> Live {
     // The meadow.
     let lawn = Geometry::sheet(26.0, 24.0, 52, 48).color_by(|x, _, z| [0.88 + 0.14 * noise3(x * 0.8, 0.0, z * 0.8, 3); 3]);
     let lawn = s.mesh(ROOT, mesh(lawn, m().scale(2.2).shine(0.15).vertex_colors(true).color(0xa3c466), false, true));
-    s[lawn].at(0.0, 0.004, 0.0);
+    s[lawn].at(0.0, 0.012, 0.0); // clear of the paper, which trembles too
     let dome = Arc::new(Geometry::sphere_part(1.0, 40, 20, PI / 2.0));
     for (x, z, r, h, c) in [(-3.6, -4.6, 4.0, 1.3, 0xa9c6a6), (3.4, -4.9, 4.4, 1.6, 0xb4cfae)] {
         let hill = s.mesh(ROOT, mesh(dome.clone(), m().scale(1.2).shine(0.1).wax(0.5).color(c), false, false));

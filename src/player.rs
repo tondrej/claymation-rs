@@ -92,7 +92,7 @@ mod page {
     }
     pub fn ready() {
         if let Some(n) = find("note") {
-            n.remove();
+            let _ = n.set_attribute("hidden", ""); // still there to say what went wrong later
         }
         if let Some(c) = canvas() {
             let _ = c.focus(); // so that keys work before the first click
@@ -101,7 +101,8 @@ mod page {
     pub fn fail(why: &str) {
         web_sys::console::error_1(&why.into());
         if let Some(n) = find("note") {
-            n.set_text_content(Some(&format!("This could not start: {why}")));
+            n.set_text_content(Some(&format!("This stopped working: {why}")));
+            let _ = n.remove_attribute("hidden");
         }
     }
 }

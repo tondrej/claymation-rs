@@ -43,9 +43,11 @@ Esc closes the window; every other key belongs to the game. Make a game playable
 
 ```bash
 rustup target add wasm32-unknown-unknown   # once
-cargo web <example>                        # out/web/<example>/: index.html, game.js, game_bg.wasm
+cargo web <example>                        # out/web/<example>/: index.html, game.* (WebGPU) and fallback.* (WebGL 2)
 cargo web <example> --serve 8123           # and serve it here; run in the background, stop it when done
 ```
+
+The page picks WebGPU or, failing that, WebGL 2. `?webgl` in the address forces the second: look at both before delivering. The first build takes a few minutes, later ones about one.
 
 Upload the whole folder to any static https host; for itch.io, zip the files with `index.html` at the top and tick "played in the browser". Publishing is the user's step, or yours only when they ask.
 

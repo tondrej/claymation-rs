@@ -41,34 +41,15 @@ fn run(words: Vec<String>) -> Result<(), String> {
     }
     let name = name.ok_or(HELP)?;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let films = name == "films";
-    if !films && !root.join("examples").join(format!("{name}.rs")).is_file() {
+    if name != "films" && !root.join("examples").join(format!("{name}.rs")).is_file() {
         return Err(format!("There is no examples/{name}.rs"));
     }
 
-    let built = Command::new(std::env::var_os("CARGO").unwrap_or("cargo".into()))
-        .current_dir(&root)
-        .args(["build", "--package", "claymation", "--profile", "web", "--target", TARGET, "--target-dir", "target"])
-        .args(if films { ["--bin", "claymation"] } else { ["--example", &name] })
-        .status()
-        .map_err(|e| format!("cargo: {e}"))?;
-    if !built.success() {
-        return Err(format!("It did not build. If the {TARGET} target is missing: rustup target add {TARGET}"));
-    }
-    let made = root.join("target").join(TARGET).join("web");
-    let wasm = if films { made.join("claymation.wasm") } else { made.join("examples").join(format!("{name}.wasm")) };
-
     let out = out.unwrap_or_else(|| Path::new("out").join("web").join(&name));
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
-    wasm_bindgen_cli_support::Bindgen::new()
-        .input_path(&wasm)
-        .out_name("game")
-        .typescript(false)
-        .remove_name_section(true)
-        .remove_producers_section(true)
-        .web(true)
-        .and_then(|b| b.generate(&out))
-        .map_err(|e| format!("{e:#}"))?;
+    for (file, draws_with) in [("game", "webgpu"), ("fallback", "webgl")] {
+        build(&root, &name, draws_with, &out, file)?;
+    }
     let title = title.unwrap_or_else(|| {
         let mut words = name.replace(['_', '-'], " ");
         words[..1].make_ascii_uppercase();
@@ -76,9 +57,34 @@ fn run(words: Vec<String>) -> Result<(), String> {
     });
     let title = title.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;");
     std::fs::write(out.join("index.html"), include_str!("page.html").replace("TITLE", &title)).map_err(|e| e.to_string())?;
-    let size = std::fs::metadata(out.join("game_bg.wasm")).map_or(0, |m| m.len());
-    println!("{} ({:.1} MB before the host compresses it)", out.display(), size as f64 / 1e6);
+    let size = |f: &str| std::fs::metadata(out.join(f)).map_or(0.0, |m| m.len() as f64 / 1e6);
+    println!("{} ({:.1} MB, or {:.1} MB for browsers without WebGPU, before the host compresses it)", out.display(), size("game_bg.wasm"), size("fallback_bg.wasm"));
     port.map_or(Ok(()), |p| serve(&out, p))
+}
+
+/// Compile for one way of drawing, and write `<file>.js` and `<file>_bg.wasm`.
+fn build(root: &Path, name: &str, draws_with: &str, out: &Path, file: &str) -> Result<(), String> {
+    let films = name == "films";
+    let built = Command::new(std::env::var_os("CARGO").unwrap_or("cargo".into()))
+        .current_dir(root)
+        .args(["build", "--package", "claymation", "--profile", "web", "--target", TARGET, "--target-dir", "target", "--no-default-features", "--features", draws_with])
+        .args(if films { ["--bin", "claymation"] } else { ["--example", name] })
+        .status()
+        .map_err(|e| format!("cargo: {e}"))?;
+    if !built.success() {
+        return Err(format!("It did not build. If the {TARGET} target is missing: rustup target add {TARGET}"));
+    }
+    let made = root.join("target").join(TARGET).join("web");
+    let wasm = if films { made.join("claymation.wasm") } else { made.join("examples").join(format!("{name}.wasm")) };
+    wasm_bindgen_cli_support::Bindgen::new()
+        .input_path(&wasm)
+        .out_name(file)
+        .typescript(false)
+        .remove_name_section(true)
+        .remove_producers_section(true)
+        .web(true)
+        .and_then(|b| b.generate(out))
+        .map_err(|e| format!("{e:#}"))
 }
 
 /// Just enough of a web server to try the folder on this computer.
@@ -100,6 +106,8 @@ fn answer(mut to: TcpStream, dir: &Path) -> Option<()> {
         "/" | "/index.html" => ("index.html", "text/html; charset=utf-8"),
         "/game.js" => ("game.js", "text/javascript"),
         "/game_bg.wasm" => ("game_bg.wasm", "application/wasm"),
+        "/fallback.js" => ("fallback.js", "text/javascript"),
+        "/fallback_bg.wasm" => ("fallback_bg.wasm", "application/wasm"),
         _ => ("", ""),
     };
     let body = std::fs::read(dir.join(file)).ok().filter(|_| !file.is_empty());

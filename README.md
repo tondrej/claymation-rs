@@ -51,15 +51,17 @@ cargo web berry_fox --serve                          in a browser, at http://loc
 ```
 
 `cargo web` compiles any example, game or film, to WebAssembly and leaves a folder in `out/web/` with a page and its
-two files: put it on any static host (GitHub Pages, Netlify, itch.io). `cargo web films` does the same for the built-in
+files: put it on any static host (GitHub Pages, Netlify, itch.io). `cargo web films` does the same for the built-in
 films. It needs one thing more from Rust, once:
 
 ```
 rustup target add wasm32-unknown-unknown
 ```
 
-The page draws with WebGPU, so it needs a current browser, and any address but `localhost` must be https. There is no
-sound yet.
+The page draws with WebGPU where it can and falls back to WebGL 2, which nearly every browser has. The two look the
+same; each visitor downloads only the one they need, and the fallback is the larger (about 1.2 MB against 0.3 MB once the
+host compresses it). Browsers allow WebGPU only on https pages, so a plain http address gets the fallback. Add `?webgl`
+to the address to try it. There is no sound yet.
 
 ## What is where
 
