@@ -11,6 +11,7 @@
 //! rows are made ahead of the camera and removed behind it, fog that hides where it is still being built, a camera and a
 //! lamp that travel, signs that hang in front of the lens, and sound.
 
+mod day;
 mod rules;
 
 use claymation::prelude::*;
@@ -21,6 +22,8 @@ use std::collections::HashMap;
 const FILM: Film = Film { name: "pad-hop", about: "A game: hop across the pond on the lily pads", meta, build };
 /// Frames a second. 24 is smoother, 8 rougher and more handmade.
 const FPS: f64 = 12.0;
+/// Seconds from one morning to the next.
+const DAY: f64 = 120.0;
 const SKY: u32 = 0xbfe3d6;
 /// Half the width of the water; it ends under the side banks.
 const WIDE: f64 = EDGE + 0.6;
@@ -66,6 +69,7 @@ struct Kit {
 struct Shown {
     group: Id,
     pads: Vec<Id>,
+    water: Option<Id>,
 }
 
 impl Kit {
@@ -129,8 +133,9 @@ impl Kit {
         let group = s.group(ROOT);
         s[group].at(0.0, 0.0, -i as f64 * ROW);
         let mut pads = vec![];
+        let mut water = None;
         if i < 0 {
-            return Shown { group, pads }; // the shore covers it
+            return Shown { group, pads, water: None }; // the shore covers it
         }
         if row.bank {
             for part in if i == 0 { self.shore.clone() } else { across(i, ROW + 0.12, &self.bank, &self.lawn) } {
@@ -145,6 +150,7 @@ impl Kit {
         } else {
             let w = s.mesh(group, self.water.clone());
             s[w].at(0.0, 0.1, 0.0);
+            water = Some(w);
             if hash(i, 1) < 0.7 {
                 let q = s.copy(self.swirls[i as usize % 3], group);
                 s[q].at((hash(i, 2) - 0.5) * WIDE * 1.6, 0.105, (hash(i, 4) - 0.5) * ROW * 0.6);
@@ -164,7 +170,7 @@ impl Kit {
         for side in [-1, 1] {
             self.side(s, group, i, side);
         }
-        Shown { group, pads }
+        Shown { group, pads, water }
     }
 
     /// The bank along one side, which hides where the pads wrap round: mud with a fat rolled lip standing a little proud, as
@@ -322,6 +328,7 @@ fn build(s: &mut Scene) -> Live {
     let mut game = Game::new(1);
     let mut rows: HashMap<i64, Shown> = HashMap::new();
     let mut clock = Clock::new(FPS);
+    let mut dawn = 0.0f64; // how much of the day had passed when this run began
     let (mut cam_z, mut first, mut opened) = (-1.4f64, true, false);
     let (mut paused, mut muted, mut hops) = (false, false, 0usize);
     let (mut best, mut record) = (0u32, false);
@@ -368,6 +375,7 @@ fn build(s: &mut Scene) -> Live {
         for hop in wants.into_iter().filter(|_| !paused && !demo) {
             match game.state {
                 State::Over(_, at) if clock.t - at > 0.6 => {
+                    dawn += clock.t;
                     let seed = (s.input.time * 1000.0) as i64; // no two ponds alike
                     rows.drain().for_each(|(_, r)| s.remove(r.group));
                     (game, clock, cam_z, record) = (Game::new(seed), Clock::new(FPS), -1.4, false);
@@ -387,6 +395,11 @@ fn build(s: &mut Scene) -> Live {
         // From here on it is a film: things only move from one frame to the next.
         if (!paused && clock.tick(dt)) || first {
             first = false;
+            if demo && matches!(game.state, State::Over(_, at) if clock.t - at > 1.6) {
+                dawn += clock.t;
+                rows.drain().for_each(|(_, r)| s.remove(r.group));
+                (game, clock, cam_z) = (Game::new(game.seed + 1), Clock::new(FPS), -1.4);
+            }
             let t = clock.t;
             if demo && let Some(hop) = autopilot(&mut game, t) {
                 game.input(hop, t);
@@ -452,8 +465,14 @@ fn build(s: &mut Scene) -> Live {
         let wide = s.camera.aspect >= 1.0;
         let view = Frame { target: [0.0, 0.2, cam_z], dir: [0.0, 5.2, 6.0], tall_dir: Some([0.0, 8.0, 4.0]), width: if wide { 10.4 } else { 9.6 }, height: 6.4, fov: 32.0, tall_fov: 46.0, ..Frame::default() };
         let far = s.camera.frame(s.camera.aspect, view);
-        s.fog = Some(Fog { color: SKY, near: far + 2.5, far: far + 9.0 });
+        let hour = day::at((dawn + clock.t) / DAY);
+        s.fog = Some(Fog { color: hex_of(hour.fog), near: far + 2.5, far: far + 9.0 });
         s.lights.at = dvec3(0.0, 0.0, cam_z);
+        hour.light(s);
+        let water = Arc::new(Material { color: hour.water, ..(*kit.water.mat).clone() });
+        for id in rows.values().filter_map(|r| r.water) {
+            s[id].mesh.as_mut().unwrap().mat = water.clone();
+        }
 
         signs.hang(s);
         s[signs.group].visible = !demo;

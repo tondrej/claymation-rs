@@ -54,6 +54,10 @@ cargo web pad_hop --serve                            in a browser, at http://loc
 ```
 
 In Pad Hop the arrows, WASD or swipes hop; Space or a tap hops forward. P pauses and M switches the sound off and on.
+A day on the pond takes two minutes (`DAY` in `main.rs`): the light, the shadows and the colour of the water go from
+morning through sunset and a moonlit night to dawn. `day.rs` has the colours of every hour.
+
+<img src="gallery/pad-hop-day.webp" width="640" alt="The clay pond at noon, at sunset, at dusk and by moonlight">
 
 `cargo web` compiles any example, game or film, to WebAssembly and leaves a folder in `out/web/` with a page and its
 files: put it on any static host (GitHub Pages, Netlify, itch.io). `cargo web films` does the same for the built-in
@@ -91,8 +95,9 @@ and macOS. On Linux a window is silent, so that building needs no audio headers.
 
 - Scenes are compiled Rust, not `.js` files read at run time. So `--watch`, `--serve` and `--workers` are gone.
 - Left out: the website and playground, the drawing tools (doodle, stickers) and recasting a film's hero (`star`).
-- Pad Hop has the original's rules, down to the same pond for the same seed, but its scores and messages are clay in the
-  scene rather than text on the page, and its sky light stays overhead instead of tilting as the frog gets further.
+- Pad Hop has the original's rules, down to the same pond for the same seed, but day turns into night, its scores and
+  messages are clay in the scene rather than text on the page, and its sky light stays overhead instead of tilting as the
+  frog gets further.
 - The clay font has the same letters. Other scripts, which the original traces from a browser's fonts, need an SVG path
   and `logo()`.
 - Scratches in the clay no longer break into dots along the noise grid, so the finest marks differ a little.

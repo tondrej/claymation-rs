@@ -56,6 +56,7 @@ keep::save("my-game-best", "12"); keep::load("my-game-best");   // Option<String
 
 - Make what comes into view and `s.remove(group)` what is left behind. Keep no `Id` of what was removed. Copies of sculpted things are cheap, and so is a short `strip`; its `start` lets strips laid end to end join with no seam.
 - `s.fog = Some(Fog { color, near, far })` hides the edge where things appear, and fills the background. Hide `s.backdrop`.
+- The time of day: change `s.lights` and `s.fog` as you go, and the colour of large things such as water, which light alone turns grey. There is one lamp with shadows, so let it go dark before it turns from sun to moon, and keep `sky` bright enough to play by. `examples/pad_hop/day.rs` does all this from one table of hours.
 - Move the light with the camera: `s.lights.at = dvec3(0.0, 0.0, camera_z);`, or the shadows end where the world began.
 - Signs can hang in front of the lens: a group with the camera's place and turn, its meshes with `casts` and `receives` off. Keep them out of the blurred top of the picture.
 

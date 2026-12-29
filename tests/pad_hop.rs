@@ -133,3 +133,31 @@ fn the_autopilot_gets_well_out_into_the_pond() {
         assert!(g.score >= 40, "seed {seed}: {}", g.score);
     }
 }
+
+#[path = "../examples/pad_hop/day.rs"]
+#[allow(dead_code)]
+mod day;
+
+#[test]
+fn a_day_passes_without_a_jump() {
+    // Steps of one frame in a day of two minutes, over the midnight of the counter as well.
+    let step = 1.0 / (120.0 * 12.0);
+    let near = |a: [f64; 3], b: [f64; 3], most: f64| a.iter().zip(b).all(|(a, b)| (a - b).abs() < most);
+    let lit = |c: [f64; 3]| c.iter().cloned().fold(0.0, f64::max);
+    for n in 0..2 * 1440 {
+        let (a, b) = (day::at(n as f64 * step), day::at((n + 1) as f64 * step));
+        assert!(near(a.lamp, b.lamp, 0.08) && near(a.above, b.above, 0.08) && near(a.behind, b.behind, 0.08), "the light jumps at {n}");
+        assert!(near(a.fog, b.fog, 0.03) && near(a.water, b.water, 0.03), "the haze or the water jumps at {n}");
+        let moved = a.stands.distance(b.stands);
+        assert!(moved < 0.12 || lit(a.lamp) < 0.05, "the shadows jump by {moved} at {n}");
+    }
+}
+
+#[test]
+fn it_is_never_too_dark_to_hop() {
+    for n in 0..1000 {
+        let h = day::at(n as f64 / 1000.0);
+        let light: f64 = (0..3).map(|k| h.lamp[k] * 0.5 + h.above[k] + h.behind[k] * 0.3).sum();
+        assert!(light > 1.2, "{light} at {n}");
+    }
+}
