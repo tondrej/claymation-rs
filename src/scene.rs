@@ -221,6 +221,8 @@ pub struct Scene {
     /// The backdrop and the mat: everything that is the set and not the subject.
     pub set: Id,
     pub backdrop: Id,
+    /// Keys, mouse and fingers, for games.
+    pub input: crate::input::Input,
 }
 
 impl Index<Id> for Scene {
@@ -258,6 +260,7 @@ impl Scene {
             },
             set: ROOT,
             backdrop: ROOT,
+            input: Default::default(),
         };
         s.push(None, None);
         s

@@ -94,6 +94,7 @@ struct Targets {
 }
 
 pub struct Gpu {
+    pub adapter: wgpu::Adapter,
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub name: String,
@@ -150,16 +151,16 @@ fn texture(binding: u32, sample_type: wgpu::TextureSampleType) -> wgpu::BindGrou
 impl Gpu {
     pub fn new() -> Result<Self, String> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-        Self::on(&instance, None)
+        pollster::block_on(Self::on(&instance, None))
     }
     /// Pick a device, one that can show on `surface` if there is one.
-    pub fn on(instance: &wgpu::Instance, surface: Option<&wgpu::Surface>) -> Result<Self, String> {
+    pub async fn on(instance: &wgpu::Instance, surface: Option<&wgpu::Surface<'_>>) -> Result<Self, String> {
         let options = wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, compatible_surface: surface, ..Default::default() };
-        let adapter = pollster::block_on(instance.request_adapter(&options)).map_err(|e| format!("no graphics device to draw with: {e}"))?;
+        let adapter = instance.request_adapter(&options).await.map_err(|e| format!("no graphics device to draw with: {e}"))?;
         let info = adapter.get_info();
         let limits = wgpu::Limits { max_texture_dimension_2d: adapter.limits().max_texture_dimension_2d, max_buffer_size: adapter.limits().max_buffer_size, ..Default::default() };
         let want = wgpu::DeviceDescriptor { required_limits: limits.using_resolution(adapter.limits()), ..Default::default() };
-        let (device, queue) = pollster::block_on(adapter.request_device(&want)).map_err(|e| format!("{} will not open: {e}", info.name))?;
+        let (device, queue) = adapter.request_device(&want).await.map_err(|e| format!("{} will not open: {e}", info.name))?;
 
         use wgpu::ShaderStages as S;
         let group = |entries: &[wgpu::BindGroupLayoutEntry]| device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries });
@@ -194,6 +195,7 @@ impl Gpu {
         let map = wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&shadow) };
         let bind = |layout, entries: &[wgpu::BindGroupEntry]| device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries });
         Ok(Gpu {
+            adapter,
             name: format!("{} ({:?})", info.name, info.backend),
             clay: device.create_shader_module(wgpu::include_wgsl!("clay.wgsl")),
             clay_layout: layout(&[Some(&frame_layout), Some(&object_layout)]),

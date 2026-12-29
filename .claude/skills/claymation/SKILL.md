@@ -1,6 +1,6 @@
 ---
 name: claymation
-description: Make 3D scenes, characters, words and loops that look like stop-motion claymation (lumpy plasticine with finger marks, poses on twos, a miniature set under a lamp) with the Rust claymation kit in this project. Renders PNG, MP4, WebP, GIF and see-through cut-outs, exports GLB and OBJ, and plays live in a window. Use when the user asks for clay, claymation, plasticine or stop motion, a handmade or tactile 3D look, a clay version of a picture, or a clay title, logo, character or diorama.
+description: Make 3D scenes, characters, words and loops that look like stop-motion claymation (lumpy plasticine with finger marks, poses on twos, a miniature set under a lamp) with the Rust claymation kit in this project. Renders PNG, MP4, WebP, GIF and see-through cut-outs, exports GLB and OBJ, plays live in a window, and builds small games and scenes for the browser (WebAssembly). Use when the user asks for clay, claymation, plasticine or stop motion, a handmade or tactile 3D look, a clay version of a picture, a clay title, logo, character or diorama, or a mini game made of clay.
 ---
 
 # Claymation in Rust
@@ -56,7 +56,7 @@ fn main() -> std::process::ExitCode {
 
 In a loop, `update` must depend on `t` alone, and `t = seconds` must give the same pose as `t = 0`.
 
-**Before modelling, read `references/shapes.md`** (every shape, operator and option, recipes, and the mistakes to avoid). Read `references/set-and-motion.md` for depth, light, framing and animation. For a finished scene close to yours, read one in `src/scenes/`:
+**Before modelling, read `references/shapes.md`** (every shape, operator and option, recipes, and the mistakes to avoid). Read `references/set-and-motion.md` for depth, light, framing and animation. For anything the user plays, also read `references/games.md`. For a finished scene close to yours, read one in `src/scenes/`:
 
 | File | Shows |
 |---|---|
@@ -66,6 +66,7 @@ In a loop, `update` must depend on `t` alone, and `t = seconds` must give the sa
 | `balloon_hill.rs` | landscape, house, smoke, stripes, clouds |
 | `breakfast.rs` | food, painted table, steam |
 | `clay_letters.rs` | words, a logo, a cut-out |
+| `examples/berry_fox.rs` | a whole game: running, jumping, falling things, score, lives |
 | `examples/turtle_party.rs` | a whole example file: a face, a waving arm, a cake, a garden |
 
 (Those start with `use crate::prelude::*;`. Yours needs `use claymation::prelude::*;` and a `main`.)
@@ -105,6 +106,7 @@ If the same fault survives three tries, stop, deliver, and tell the user what do
 | A title or logo over a page | `--clear` (see-through WebP) or `--clear --still` |
 | A fine still | `--still 1 --size fullhd --ss 3`, or `--size 4k` |
 | Blender, a game, AR | `--glb` with camera and motion; `--scale 0.05` for true-size metres |
+| A web page or a browser game | `cargo web <name>`: a folder in `out/web/` for any https host |
 | A 3D print or slicer | `--obj --at 1` |
 | Watching it | `--play` opens a window on the user's screen: only when they ask |
 
@@ -112,6 +114,6 @@ If the same fault survives three tries, stop, deliver, and tell the user what do
 
 ## What this kit cannot do
 
-Say so rather than work round it: web pages and games in the browser, scenes loaded without compiling, extra lamps (point lights) inside a scene, and clay letters outside A–Z, 0–9 and common punctuation (use `logo()` with an SVG path).
+Say so rather than work round it: sound, browsers without WebGPU, scenes loaded without compiling, extra lamps (point lights) inside a scene, and clay letters outside A–Z, 0–9 and common punctuation (use `logo()` with an SVG path).
 
 *The craft advice here is adapted from [fournarin/claymation](https://github.com/fournarin/claymation), MIT licence.*

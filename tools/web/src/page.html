@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TITLE</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #efe3d0; }
+  #clay { display: block; width: 100%; height: 100%; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #note { position: fixed; inset: 0; display: grid; place-items: center; padding: 2em; text-align: center; pointer-events: none;
+    font: 600 1.15rem/1.5 ui-rounded, system-ui, sans-serif; color: #6b5442; }
+</style>
+<canvas id="clay" tabindex="0" aria-label="TITLE"></canvas>
+<div id="note" role="status">Rolling out the clay&hellip;</div>
+<script type="module">
+  const say = text => { const n = document.getElementById("note"); if (n) n.textContent = text; };
+  if (!navigator.gpu) {
+    say(isSecureContext
+      ? "This needs a browser with WebGPU: a current Chrome, Edge, Safari or Firefox."
+      : "Browsers only allow WebGPU on https pages. Open this one over https.");
+  } else {
+    try {
+      const { default: start } = await import("./game.js");
+      await start({ module_or_path: new URL("./game_bg.wasm", import.meta.url) });
+    } catch (e) {
+      console.error(e);
+      say("This could not start. The browser's console says why.");
+    }
+  }
+</script>
+</html>

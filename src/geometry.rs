@@ -5,7 +5,7 @@ use glam::{DMat4, DVec3, Vec3};
 use rayon::prelude::*;
 use std::f64::consts::{PI, TAU};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use web_time::Instant;
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
